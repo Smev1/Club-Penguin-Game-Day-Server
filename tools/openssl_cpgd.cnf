@@ -1,0 +1,21 @@
+[req]
+distinguished_name = dn
+x509_extensions = v3_req
+prompt = no
+string_mask = default
+
+[dn]
+C = US
+O = CPGD
+CN = console.clubpenguin.com
+
+[v3_req]
+subjectAltName = @alt_names
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+
+[alt_names]
+DNS.1 = console.clubpenguin.com
+DNS.2 = naswii.nintendowifi.net
+DNS.3 = naswii.test.nintendowifi.net
+DNS.4 = naswii.dev.nintendowifi.net

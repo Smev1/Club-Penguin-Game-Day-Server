@@ -1,0 +1,9 @@
+# runtime logs (may contain session tokens / traffic)
+cpgd-server/logs/
+
+# generated TLS key/cert (self-signed, local only)
+cpgd-server/certs/
+
+# python caches
+__pycache__/
+*.pyc
