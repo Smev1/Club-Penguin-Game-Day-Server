@@ -178,11 +178,9 @@ function parseUrlEncodedForm(text) {
   return fields;
 }
 
-// Accounts are loaded from the Waddle Forever penguin data folder.
-// Override with WF_DATA_DIR if Waddle Forever stores its data elsewhere.
-const WF_DATA_DIR = process.env.WF_DATA_DIR || (process.platform === 'win32'
-  ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'WaddleForever', 'data', 'penguins')
-  : path.join(os.homedir(), '.config', 'WaddleForever', 'data', 'penguins'));
+// Accounts are loaded from the Waddle Forever penguin data folder
+// (C:\Users\evand\AppData\Roaming\WaddleForever\data\penguins).
+const WF_DATA_DIR = 'C:\\Users\\evand\\AppData\\Roaming\\WaddleForever\\data\\penguins';
 
 function accountFromPenguin(obj, file) {
   return {

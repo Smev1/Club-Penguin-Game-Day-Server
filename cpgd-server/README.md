@@ -1,54 +1,68 @@
-# cpgd-server
+# Club Penguin Game Day server
 
-Local server for Club Penguin Game Day (Wii, R59E4Q).
+Phase 1: capture server. It runs an HTTP listener and writes every request
+from the game to `logs/requests.jsonl`.
 
-It runs:
+## What the extract shows
 
-- **DNS on UDP 53** — answers `naswii.nintendowifi.net`,
-  `naswii.test.nintendowifi.net`, `naswii.dev.nintendowifi.net` and
-  `console.clubpenguin.com` with this PC's LAN IP, forwards everything else to
-  `UPSTREAM_DNS` (default `8.8.8.8`). Logs to `logs/dns.log`.
-- **HTTP on TCP 80** — Nintendo WFC NAS endpoints `/ac` and `/pr`, and the Club
-  Penguin account API `/submit.php`.
-- **HTTPS on TCP 443** (optional) — answers TLS with `certs/server.crt` if that
-  file exists (self-signed; see the root README for the openssl command).
-- **TCP trace** — every connection on 80/443 is logged to `logs/raw.log`
-  (`TCP80 OPEN/CLOSE`, `TLS-OK`, `TLS-ERR`).
+- `extract/sys/main.dol` contains the Nintendo DWC library
+  (`DWC_LOGIN`, `DWC_MATCH_GT2`, `DWC_QR2_REQ`, `DWC_SB_UPDATE`,
+  `DWC_UPDATE_SV`, `DWC_GAMESPY`). The game uses Nintendo Wi-Fi Connection.
+- DWC account endpoints in the binary:
+  `https://naswii.nintendowifi.net/ac` and `.../pr` (test/dev copies too).
+- `extract/files/localize/message.en.csv` (lines 173-236) shows the flow:
+  1. Connect to Nintendo Wi-Fi Connection.
+  2. Verify Club Penguin online account (username/password).
+  3. Upload coins.
+  4. Sync the penguin with the online account.
+- Game scripts live in `.arc` files. `tools/arc_extract.py` unpacks them
+  into `extract_scripts/`. They are lightly obfuscated; online logic is
+  native code in `main.dol`.
 
-## Accounts
+## Run
 
-Accounts are Waddle Forever penguins, read from
-`%APPDATA%\WaddleForever\data\penguins\*.json` (override with `WF_DATA_DIR`).
-The login username is the penguin name (case-insensitive); any password is
-accepted. `RequestID=1` coin uploads add to `coins` and write the penguin JSON
-back. Other fields are never modified.
+    node cpgd-server/server.mjs
 
-## /submit.php behaviour
+The server now also runs a DNS server on UDP 53 and listens on all interfaces
+(HTTP 80, diagnostic HTTPS 443), so a real Wii on the same network can use it.
 
-| RequestID | Meaning | Reply |
-| --- | --- | --- |
-| `10` | VerifyPlayer (merges ItemData/HiScoreData/ProgressionData/AchievementData) | 59 ints joined by `_`: colour, 38 owned flags (item or grant), 20 × `1` |
-| `1` | UploadCoin (`Amount`) | the amount as text; adds to the penguin's coins |
-| other | — | `1` |
-| wrong password | — | `ID_ERROR` |
-| unknown username (not a Waddle Forever penguin) | — | `ID_ERROR`, no account created |
+### Real Wii
 
-## Gecko code
+1. Start the server (if port 53 is taken, stop the conflicting service, e.g.
+   Internet Connection Sharing / Hyper-V DNS proxy).
+2. Allow it through Windows Firewall (run PowerShell as administrator):
+   `powershell -ExecutionPolicy Bypass -File cpgd-server\set_firewall.ps1`
+3. On the Wii: Internet settings -> DNS server -> set primary DNS to the PC's
+   LAN IP printed by the server (e.g. `192.168.68.50`). If the wrong adapter was
+   detected, set `CPGD_IP=<pc ip>` before starting the server.
+   Other domains are forwarded to `UPSTREAM_DNS` (default `8.8.8.8`).
+4. Enable the `CPGD capture: NAS over HTTP` Gecko code in your USB loader /
+   Riivolution / Ocarina cheat manager. Without it the game uses HTTPS and
+   cannot be served by this HTTP server.
+5. In the game's online login use a Waddle Forever penguin name (`Testuser`)
+   and any password.
 
-`gecko_capture.txt` is the Dolphin-format Gecko code list. `node ../tools/make_gct.js`
-builds `sdcard/codes/R59E4Q.gct` and `sdcard/txtcodes/R59E4Q.txt` from it.
-The code patches the six NAS URL strings in `main.dol` from `https://` to
-`http://`, and patches NHTTP so an `https://` URL is requested as plain HTTP on
-port 80 (for the retail `penguin_maker.rso` submit URL). See the root README for
-the address table.
+Redirected hostnames: `naswii.nintendowifi.net`,
+`naswii.test.nintendowifi.net`, `naswii.dev.nintendowifi.net`,
+`console.clubpenguin.com`.
 
-## Scripts
+Each HTTP request lands in `logs/requests.jsonl`; DNS lookups land in
+`logs/dns.log`.
 
-- `set_firewall.ps1` — add/remove Windows Firewall rules for UDP 53, TCP 80, TCP 443 (run as admin; `-Remove` to undo).
-- `set_hosts.ps1` — add/remove the hosts-file entries for Dolphin (`127.0.0.1`; run as admin; `-Remove` to undo).
-- `console-sink.cjs` — worker thread that prints log lines, so a stalled console (QuickEdit selection) cannot freeze the server.
+Environment overrides: `PORT` (80), `HOST` (0.0.0.0), `DNS_PORT` (53),
+`CPGD_IP` (auto-detected LAN IP), `UPSTREAM_DNS` (8.8.8.8).
 
-## Environment variables
+## Next steps
 
-`PORT` (80), `HOST` (0.0.0.0), `DNS_PORT` (53), `CPGD_IP` (auto-detected LAN IP),
-`UPSTREAM_DNS` (8.8.8.8), `WF_DATA_DIR` (Waddle Forever penguin folder).
+1. Capture real requests from the game (NAS `/ac`, `/pr`, then the Club
+   Penguin account and coin/penguin sync calls).
+2. Add a handler per captured endpoint in `server.mjs`.
+3. Add the GameSpy TCP/UDP services (`gp`/`gs`) if the game opens them.
+4. Map the Club Penguin sync calls to the Waddle Forever account API.
+
+## Notes on REA
+
+REA (the reverse engineering MCP) was requested. It was not usable here:
+no binary tool (`open_binary`) is exposed, and its Rizin command is not
+installed (`ERR_REA_WINDOWS_NATIVE`). Analysis used Python string/format
+parsing instead.

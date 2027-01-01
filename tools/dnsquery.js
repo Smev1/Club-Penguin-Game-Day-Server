@@ -65,25 +65,9 @@ function query(server, name, qtype = 1, timeoutMs = 3000) {
   });
 }
 
-function detectLanIp() {
-  const os = require('os');
-  const ifaces = os.networkInterfaces();
-  let best = null;
-  for (const name of Object.keys(ifaces)) {
-    for (const a of ifaces[name] || []) {
-      if (a.family !== 'IPv4' || a.internal || /^169\.254\./.test(a.address)) continue;
-      const score = /^192\.168\./.test(a.address) ? 3 : /^10\./.test(a.address) ? 2 : /^172\.(1[6-9]|2\d|3[01])\./.test(a.address) ? 1 : 0;
-      if (!best || score > best.score) best = { address: a.address, score };
-    }
-  }
-  return best ? best.address : null;
-}
-
 (async () => {
   const results = [];
-  const lanIp = process.argv[2] || detectLanIp();
-  const servers = ['127.0.0.1', ...(lanIp && lanIp !== '127.0.0.1' ? [lanIp] : [])];
-  for (const server of servers) {
+  for (const server of ['127.0.0.1', '192.168.68.50']) {
     for (const [name, type] of [
       ['naswii.nintendowifi.net', 1],
       ['naswii.test.nintendowifi.net', 1],

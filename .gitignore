@@ -1,9 +1,26 @@
-# runtime logs (may contain session tokens / traffic)
+# runtime logs (may contain session tokens / game traffic)
 cpgd-server/logs/
+cpgd-server/backup/
+cpef-server/logs/
 
-# generated TLS key/cert (self-signed, local only)
+# TLS certificates and private keys (generate locally, never commit)
 cpgd-server/certs/
+cpef-server/certs/
+tools/ds_leaf_tmp/
 
-# python caches
+# game ROMs, saves, disc images and extracted game data (never commit)
+*.nds
+*.sav
+*.wbfs
+*.gcm
+cpef-server/*.nds
+cpef-server/*.sav
+extract/
+extract-cpef/
+extract_scripts/
+Waddle Forever/
+
+# python caches / node modules
 __pycache__/
 *.pyc
+node_modules/

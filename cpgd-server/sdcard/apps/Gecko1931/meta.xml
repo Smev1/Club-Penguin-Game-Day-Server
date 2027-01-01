@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>Gecko OS (updated)</name>
+  <coder>brkirch / iGlitch (rebuilt with current devkitPro)</coder>
+  <version>1.9.3.1 rebuild</version>
+  <release_date>201902110000</release_date>
+  <short_description>Gecko OS rebuilt with new libogc (Wii Remote Plus support)</short_description>
+  <long_description>Gecko OS 1.9.3.1 rebuilt with current devkitPro tools/libogc so Wii Remote Plus (RVL-CNT-01-TR) remotes stay connected after the IOS reload.
+
+Controls: Wii Remote D-Pad, GameCube Pad or Classic Controller.
+Loads a retail disc with Gecko/Ocarina codes from SD:/codes/R59E4Q.gct.
+</long_description>
+</app>

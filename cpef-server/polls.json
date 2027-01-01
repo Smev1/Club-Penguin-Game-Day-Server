@@ -1,0 +1,20 @@
+{
+  "active": 0,
+  "polls": [
+    {
+      "question": "What is your favourite Elite Penguin Force minigame?",
+      "answers": [
+        "Ice Fishing",
+        "Cart Surfer",
+        "Dance Challenge",
+        "Jet Pack"
+      ],
+      "votes": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

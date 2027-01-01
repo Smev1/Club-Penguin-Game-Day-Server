@@ -1,0 +1,22 @@
+[req]
+distinguished_name = dn
+x509_extensions = v3_req
+prompt = no
+string_mask = default
+
+[dn]
+C = US
+O = CPEF
+CN = nas.nintendowifi.net
+
+[v3_req]
+subjectAltName = @alt_names
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+
+[alt_names]
+DNS.1 = nas.nintendowifi.net
+DNS.2 = conntest.nintendowifi.net
+DNS.3 = home.disney.go.com
+DNS.4 = *.nintendowifi.net
+DNS.5 = *.disney.go.com
