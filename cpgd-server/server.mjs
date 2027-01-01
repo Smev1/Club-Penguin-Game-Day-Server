@@ -184,6 +184,24 @@ const WF_DATA_DIR = process.env.WF_DATA_DIR || (process.platform === 'win32'
   ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'WaddleForever', 'data', 'penguins')
   : path.join(os.homedir(), '.config', 'WaddleForever', 'data', 'penguins'));
 
+function accountFromPenguin(obj, file) {
+  return {
+    ...obj,
+    // Waddle Forever has no password: any password is accepted for its
+    // penguin accounts, keyed by the penguin name from Waddle Forever.
+    pw: null,
+    coins: obj.coins || 0,
+    items: new Array(38).fill(0),
+    hiscores: new Array(69).fill(0),
+    progression: new Array(4).fill(0),
+    achievements: new Array(14).fill(0),
+    grant_items: new Array(38).fill(0),
+    colour: obj.color || 1,
+    _file: file,
+    _obj: obj,
+  };
+}
+
 function loadWaddleAccounts() {
   const accounts = {};
   let files = [];
@@ -192,29 +210,35 @@ function loadWaddleAccounts() {
     // Waddle Forever only recognises penguin files named "<id>.json".
     if (!/^\d+\.json$/.test(f)) continue;
     try {
-      const obj = JSON.parse(fs.readFileSync(path.join(WF_DATA_DIR, f), 'utf8'));
+      const file = path.join(WF_DATA_DIR, f);
+      const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!obj || typeof obj.name !== 'string') continue;
       const key = obj.name.toLowerCase();
-      if (!accounts[key]) {
-        accounts[key] = {
-          ...obj,
-          // Waddle Forever has no password: any password is accepted for its
-          // penguin accounts, keyed by the penguin name from Waddle Forever.
-          pw: null,
-          coins: obj.coins || 0,
-          items: new Array(38).fill(0),
-          hiscores: new Array(69).fill(0),
-          progression: new Array(4).fill(0),
-          achievements: new Array(14).fill(0),
-          grant_items: new Array(38).fill(0),
-          colour: obj.color || 1,
-          _file: path.join(WF_DATA_DIR, f),
-          _obj: obj,
-        };
-      }
+      if (!accounts[key]) accounts[key] = accountFromPenguin(obj, file);
     } catch (e) {}
   }
   return accounts;
+}
+
+// Pick up a Waddle Forever penguin created after the server started.
+function findWaddleAccount(user) {
+  if (!user) return null;
+  let files = [];
+  try { files = fs.readdirSync(WF_DATA_DIR); } catch (e) { return null; }
+  for (const f of files) {
+    if (!/^\d+\.json$/.test(f)) continue;
+    try {
+      const file = path.join(WF_DATA_DIR, f);
+      const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!obj || typeof obj.name !== 'string') continue;
+      if (obj.name.toLowerCase() === user) {
+        const acc = accountFromPenguin(obj, file);
+        ACCOUNTS[user] = acc;
+        return acc;
+      }
+    } catch (e) {}
+  }
+  return null;
 }
 
 function saveAccount(acc) {
@@ -266,29 +290,23 @@ function handleSubmit(req, res, body, log) {
   const requestId = f.RequestID || '';
   const user = String(f.Username || '').trim().toLowerCase();
   const password = f.Password || '';
-  // Unknown accounts are created from the VerifyPlayer request (see gameday.py).
-  let acc = ACCOUNTS[user];
-  if (acc && acc.pw != null && acc.pw !== password) {
+  // Accounts must exist in Waddle Forever. Unknown usernames are rejected
+  // with ID_ERROR (login, coin uploads and everything else).
+  let acc = ACCOUNTS[user] || findWaddleAccount(user);
+  if (!acc) {
+    log.reply = { ok: false, requestId, error: 'unknown username', body: 'ID_ERROR' };
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ID_ERROR');
+    return;
+  }
+  if (acc.pw != null && acc.pw !== password) {
     // Wrong password.
     log.reply = { ok: false, requestId, body: 'ID_ERROR' };
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('ID_ERROR');
     return;
   }
-  if (acc) refreshAccount(acc);
-  if (!acc) {
-    acc = {
-      pw: password,
-      coins: 0,
-      items: new Array(38).fill(0),
-      hiscores: new Array(69).fill(0),
-      progression: new Array(4).fill(0),
-      achievements: new Array(14).fill(0),
-      grant_items: new Array(38).fill(0),
-      colour: 1,
-    };
-    ACCOUNTS[user] = acc;
-  }
+  refreshAccount(acc);
   let bodyText;
   if (requestId === '10') {
     // VerifyPlayer: merge the incoming data into the account.

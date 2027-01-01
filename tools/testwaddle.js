@@ -1,12 +1,13 @@
 // Offline test: start cpgd-server on :8080, verify that the Waddle Forever
 // Testuser account (101.json) is used, that a coin upload adds to its coins
-// and persists them to the penguin file, then restore everything.
+// and persists them to the penguin file, that unknown usernames are rejected
+// with ID_ERROR, then restore everything.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
 
-const os = require('os');
 const root = path.join(__dirname, '..');
 const logPath = path.join(root, 'cpgd-server', 'logs', 'requests.jsonl');
 const penguinDir = process.env.WF_DATA_DIR || (process.platform === 'win32'
@@ -15,6 +16,7 @@ const penguinDir = process.env.WF_DATA_DIR || (process.platform === 'win32'
 const penguinPath = path.join(penguinDir, '101.json');
 const logBackup = fs.existsSync(logPath) ? fs.readFileSync(logPath) : null;
 const penguinBackup = fs.readFileSync(penguinPath);
+const dirBefore = fs.readdirSync(penguinDir).sort().join('|');
 
 function post(body) {
   return new Promise((resolve, reject) => {
@@ -38,6 +40,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let out = '';
   child.stdout.on('data', (c) => out += c);
   child.stderr.on('data', (c) => out += c);
+  let ok = false;
   try {
     await wait(1500);
     const before = JSON.parse(fs.readFileSync(penguinPath, 'utf8')).coins;
@@ -50,7 +53,16 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('coins before/after:', before, '->', after, '(expected ' + (before + 50) + ')');
     const obj = JSON.parse(fs.readFileSync(penguinPath, 'utf8'));
     console.log('name/color/inventory preserved:', obj.name, obj.color, JSON.stringify(obj.inventory));
-    console.log('PASS:', verify.status === 200 && verify.body.split('_').length === 59 && coin.body === '50' && after === before + 50 && obj.name === 'Testuser');
+
+    // Unknown username must be rejected for login and coin uploads.
+    const badVerify = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=10&Username=NoSuchPenguin&Password=whatever&ItemData=0&HiScoreData=0&ProgressionData=0&AchievementData=0');
+    const badCoin = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=1&Username=NoSuchPenguin&Password=whatever&Amount=50');
+    const dirAfter = fs.readdirSync(penguinDir).sort().join('|');
+    console.log('unknown verify:', JSON.stringify(badVerify.body), '| unknown coin:', JSON.stringify(badCoin.body), '| dir unchanged:', dirAfter === dirBefore);
+    const unknownOk = badVerify.body === 'ID_ERROR' && badCoin.body === 'ID_ERROR' && dirAfter === dirBefore;
+
+    ok = verify.status === 200 && verify.body.split('_').length === 59 && coin.body === '50' && after === before + 50 && obj.name === 'Testuser' && unknownOk;
+    console.log('PASS:', ok);
   } catch (e) {
     console.error('TEST ERROR', e);
   } finally {
@@ -61,6 +73,6 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     else try { fs.unlinkSync(logPath); } catch (e) {}
     console.log('restored backups');
     console.log('server output:', out.trim());
-    process.exit(0);
+    process.exit(ok ? 0 : 1);
   }
 })();

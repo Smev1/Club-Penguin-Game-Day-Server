@@ -31,6 +31,7 @@ back. Other fields are never modified.
 | `1` | UploadCoin (`Amount`) | the amount as text; adds to the penguin's coins |
 | other | — | `1` |
 | wrong password | — | `ID_ERROR` |
+| unknown username (not a Waddle Forever penguin) | — | `ID_ERROR`, no account created |
 
 ## Gecko code
 

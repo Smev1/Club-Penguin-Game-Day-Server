@@ -26,7 +26,7 @@ No game files or Waddle Forever files are included in this repository.
    - `RequestID=1` **UploadCoin** (`Amount=…`) → reply is the amount as text;
      the amount is added to the penguin's coins in Waddle Forever.
    - `RequestID=5` (penguin data download) is not implemented yet and replies `1`.
-   - Unknown request IDs reply `1`; wrong password replies `ID_ERROR`.
+   - Unknown request IDs reply `1`; wrong password or unknown username replies `ID_ERROR`.
 
 The DWC URLs in `main.dol` are `https://` on the retail disc, and the retail RSO URL is
 `https://console.clubpenguin.com/submit.php`. The Gecko code below rewrites the NAS URL
@@ -47,7 +47,10 @@ Accounts are read from Waddle Forever's penguin data folder:
 - Coin uploads are added to that penguin's `coins` and written back to its JSON file
   (only `coins` is modified). The file is re-read before each request so coins earned in
   Waddle Forever are not overwritten by a stale copy.
-- Unknown usernames get a throwaway in-memory account.
+- Unknown usernames are rejected with `ID_ERROR` for every request (login and coin
+  uploads too). No account is created.
+- Penguins created in Waddle Forever after the server started are picked up automatically
+  on the next request.
 
 ## Layout
 
