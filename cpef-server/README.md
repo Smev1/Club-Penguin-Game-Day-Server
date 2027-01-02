@@ -63,8 +63,9 @@ Notes:
     CPEF protocol as in `rocketprogrammer/epf-server`): RequestID 8 = account
     validation (`UserName`, `Password` → `001` on success, empty on failure; shown as
     "Login failed"), 2 = upload coins (`Amount` is added to the Waddle Forever penguin
-    JSON), 3 = online poll, 4 = poll select, 5/9 = newsletter. Accounts are the
-    Waddle Forever penguins (`%APPDATA%\WaddleForever\data\penguins\*.json`); any
+    JSON), 3 = online poll, 4 = poll select, 5 = newsletter text/icons, 7 = mission
+    download, 9 = newsletter image. Accounts are the Waddle Forever penguins
+    (`%APPDATA%\WaddleForever\data\penguins\*.json`); any
     password is accepted for a Waddle Forever penguin name (same rule as cpgd-server).
   - `conntest` hosts – replies `ok`
   - everything else – logged (host, headers, body) to `logs/requests.jsonl` and answered
@@ -136,6 +137,45 @@ How the game talks to it (RequestID values in `/submit_uk.php`):
 Percentages are plain integers displayed with a `%` sign by the game. (Reverse
 engineered from the game's overlay 0 response parser: RequestID 3 splits the reply
 on `_` into question + answer list, RequestID 4 parses `_`-separated integers.)
+
+## Newsletter download
+
+The Upload/Download menu's **Download Newsletter** uses two requests:
+
+| Request | Reply |
+| --- | --- |
+| `RequestID=5` | `topStory_tips_joke_icon1_icon2_icon3` (three strings, each max 150 chars, then three `NewsIcons/<id>` icon numbers) |
+| `RequestID=9` | raw 10592-byte image: 32-byte BGR555 palette (16 colours) + 10,560-byte 220x96 4bpp bitmap (low nibble = left pixel) |
+
+The game stores these in the save as one `0x2CF0`-byte block at `0xC960` (text as
+UTF-16LE, icon IDs, palette, then image at `0xCD10`). Text and icon IDs live in
+`cpef-server/newsletter.json` and are re-read on every request:
+
+```json
+{
+  "topStory": "The Director needs YOU. ...",
+  "tips": "Red puffles love to get in on all the action of Catchin' Waves.",
+  "joke": "Q. What is a skunk's favorite sandwich? A. Peanut butter and smelly!",
+  "icons": [5, 11, 16]
+}
+```
+
+The default content comes from Club Penguin Times issue #274 in the Waddle Forever
+archives; `newsletter.png` is a preview and `newsletter-image.bin` is the raw RequestID 9
+payload. `tools/build_newsletter.mjs` rebuilds both from Waddle Forever's newspaper text
+and its website logo/penguin artwork (needs the `Waddle Forever/` folder).
+
+The menu icons stay greyed out until the in-game profile is a non-Guest profile; this is
+local game state (a `2D` flag in the profile/WifiContent state), not a server response.
+
+## Mission download
+
+**Download Mission** uses `RequestID=7`. The reply is the raw downloadable-mission archive
+(same format as `/download.arc`, ending in a CRC32, max `0xC85F` bytes). The game writes it
+to `/download.arc` and copies it into the save at `0x100`. `cpef-server/mission.arc` is
+served as-is and re-read when it changes; the default is *The Puffle Pranksters* mission
+extracted from the preserved DLC save published with TASVideos movie #8393
+(`tools/extract_download_arc.mjs` extracts it from a `.sav`).
 
 Environment: `PORT` (80), `HOST` (0.0.0.0), `DNS_PORT` (53), `CPGD_IP` (auto LAN IP),
 `UPSTREAM_DNS` (8.8.8.8).

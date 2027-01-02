@@ -1,17 +1,21 @@
-# Club Penguin online servers: Game Day (Wii) + Elite Penguin Force (DS)
+# Club Penguin online servers: Game Day (Wii) + Elite Penguin Force / Herbert's Revenge (DS)
 
 Local reimplementations of the online services used by:
 
 - **Club Penguin Game Day!** (Wii, `R59E4Q`) — Nintendo WFC login + Club Penguin account sync.
 - **Club Penguin: Elite Penguin Force** (DS, `CLPE`, USA Rev 2) — Nintendo WFC login, Club Penguin
-  account login, coin upload, online poll, newsletter/poll endpoints.
+  account login, coin upload, online polls, newsletter and downloadable mission.
+- **Club Penguin: Elite Penguin Force - Herbert's Revenge** (DS, `CY9E`, USA) — Nintendo WFC
+  login, Club Penguin account validation, progression upload, coin upload and item sync.
 
-Both servers are wired to your real **Waddle Forever** penguin accounts instead of a dummy
+All three servers are wired to your real **Waddle Forever** penguin accounts instead of a dummy
 backend. They run on Node.js 18+ (tested on Node 26) and work with:
 
 - **CPGD**: Dolphin or a real Wii with the retail disc (Gecko OS + Gecko code).
 - **CPEF**: melonDS with a patched copy of the US Rev 2 ROM (one URL changed from `https://`
   to `http://`; the original ROM's WFC/NAS connection still works unpatched).
+- **Herbert's Revenge**: melonDS with a patched copy of the USA `CY9E` ROM (same one-URL
+  `https://` -> `http://` patch).
 
 No game ROMs, extracted game files, saves, or Waddle Forever files are included in this
 repository.
@@ -35,14 +39,24 @@ cpef-server/                  Club Penguin: Elite Penguin Force (DS) server
   server.mjs                  DNS + HTTP + SSL 3.0 server, NAS + Club Penguin API + polls
   ssl3.js                     minimal SSL 3.0 server (RC4-MD5 / RC4-SHA) for the DS
   polls.json                  active online poll (question, answers, votes) - edit freely
+  newsletter.json             newsletter text + 3 icon IDs - edit freely
+  newsletter-image.bin        raw RequestID 9 newsletter image (palette + 4bpp bitmap)
+  newsletter.png              preview of the newsletter image
+  mission.arc                 downloadable mission archive served for RequestID 7
+  console-sink.cjs            worker thread for console output
+cpehr-server/                 Club Penguin: Elite Penguin Force - Herbert's Revenge (DS) server
+  server.mjs                  DNS + HTTP + SSL 3.0 server, NAS + Club Penguin API (8/1/2/10)
+  ssl3.js                     minimal SSL 3.0 server (RC4-MD5 / RC4-SHA) for the DS
   console-sink.cjs            worker thread for console output
 patches/
   Club Penguin - Elite Penguin Force (server).bps
-                              BPS patch that makes the DS console-login URL plain HTTP
+                              BPS patch that makes the CPEF console-login URL plain HTTP
+  Club Penguin - Elite Penguin Force - Herbert's Revenge (server).bps
+                              BPS patch that makes the Herbert's Revenge console-login URL plain HTTP
 tools/                        helper / test / extraction scripts (see below)
 ```
 
-### Accounts = Waddle Forever penguins (shared by both servers)
+### Accounts = Waddle Forever penguins (shared by all servers)
 
 Accounts are read from Waddle Forever's penguin data folder:
 
@@ -198,8 +212,10 @@ current devkitPro).
      the amount is added to the Waddle Forever penguin's `coins`.
    - `RequestID=3` **Online Poll** → `question_answer1_answer2...` (see Custom polls below).
    - `RequestID=4` **Poll vote** (`PollSelection`, 0-based index) → `pct1_pct2...`.
-   - `RequestID=5` / `9` newsletter stubs → `Test!`.
-   - RequestID `1` main screen / `7` mission download → empty (not implemented).
+   - `RequestID=5` **Newsletter text/icons** → `topStory_tips_joke_icon1_icon2_icon3`.
+   - `RequestID=9` **Newsletter image** → raw 10592-byte BGR555 palette + 4bpp bitmap.
+   - `RequestID=7` **Mission download** → raw mission archive (`mission.arc`).
+   - RequestID `1` main screen / progression upload → empty (accepted).
 3. **DGamer / Disney services** (friends, chat, etc.) are not implemented; requests to
    `*.disney.go.com` / `*.go.com` / `*.dgamer.com` are logged and answered empty.
 
@@ -290,7 +306,8 @@ cpef-server SSL3 (RC4-MD5/RC4-SHA) listening on tcp 0.0.0.0:443 (certs: nas-leaf
    `/ac` endpoint; then **Select a Club Penguin Account** and type a Waddle Forever penguin
    name + any password. The server validates via `RequestID=8` and replies `001`.
 4. Upload Coins sends `RequestID=2`; the amount is added to the penguin's coins in Waddle Forever.
-5. Online Poll works from the same menu (see below). Newsletter/missions are stubs for now.
+5. Online Poll works from the same menu (see below). Download Newsletter and Download Mission
+   also work once the profile is not a Guest profile (they use the same WFC connection).
 
 ### Environment variables (cpef-server)
 
@@ -356,8 +373,57 @@ Protocol details (reverse engineered from the game's overlay-0 response parser):
 The game splits request 3's reply on `_` into the question + answer choices, and request 4's
 reply into integer percentages displayed as `n%` next to each answer.
 
+## Newsletter and mission download
+
+- **Newsletter**: `cpef-server/newsletter.json` holds `topStory`, `tips`, `joke` (max 150
+  chars, ASCII, no `_`) and `icons` (three `NewsIcons/<id>` indices, default `[5, 11, 16]`).
+  RequestID 5 returns those joined by `_`; RequestID 9 returns `newsletter-image.bin`
+  (32-byte 16-colour palette + 10,560-byte 220x96 4bpp bitmap). The default text is from
+  Club Penguin Times issue #274 in Waddle Forever; `tools/build_newsletter.mjs` rebuilds the
+  image from Waddle Forever's logo/penguin assets. `newsletter.png` is a preview.
+- **Mission**: RequestID 7 returns `cpef-server/mission.arc` (raw `/download.arc` archive,
+  must be under `0xC860` bytes). The default archive is *The Puffle Pranksters* DLC mission
+  extracted from the preserved DLC save published with TASVideos movie #8393
+  (`tools/extract_download_arc.mjs`).
+
 More CPEF details (protocol notes, ROM structure, tools) are in
 [`cpef-server/README.md`](cpef-server/README.md).
+
+---
+
+# Part 3 — Club Penguin: Elite Penguin Force - Herbert's Revenge (DS, `CY9E`)
+
+The second DS game uses the same Nintendo WFC `/ac` login and `console.clubpenguin.com`
+account endpoint, with a smaller request set found in overlay 0:
+
+| RequestID | Fields sent | Reply expected |
+| --- | --- | --- |
+| `8` | `UserName`, `Password` | `atoi(reply) != 0` = account valid (`001`); empty = failure |
+| `1` | `UserName`, `Password`, `ProgressionData` | `atoi(reply) != 0` = success (`1`) |
+| `2` | `UserName`, `Password`, `Amount` | `atoi(reply) > 0` = success; amount added to the Waddle Forever penguin |
+| `10` | `UserName`, `Password`, `Length=12`, `Items` (12 chars of `0`/`1`) | reply must be exactly 12 chars; `'1'` grants the matching item (server currently echoes the sent string) |
+
+There are no poll/newsletter/mission-download request builders in this game's overlay 0.
+Herbert's Revenge uses the same WFC SSL 3.0 certificate setup as CPEF.
+
+## ROM patch
+
+Apply `patches/Club Penguin - Elite Penguin Force - Herbert's Revenge (server).bps` to
+your clean USA `CY9E` ROM with any BPS patcher (e.g. RomPatcher.js), or run:
+
+```
+python tools/patch_cpehr_http.py "<clean CY9E ROM>.nds" "<out ROM>.nds"
+```
+
+The patch changes only `https://console.clubpenguin.com/submit_uk.php` to `http://` in
+overlay 0. Put the patched ROM in `cpehr-server/` (or anywhere) and run:
+
+```
+node cpehr-server/server.mjs
+```
+
+Stop the other DS server first: both listen on UDP 53, TCP 80 and TCP 443. Full protocol
+notes are in [`cpehr-server/README.md`](cpehr-server/README.md).
 
 ## Tests
 
@@ -369,23 +435,28 @@ node tools/testwaddle.js       # CPGD VerifyPlayer + coin upload against Waddle 
 node tools/testcpef.js         # CPEF DNS + /ac smoke test (ports 18081/15354)
 node tools/testssl3.js         # SSL 3.0 server test: RC4-MD5 + RC4-SHA
 node tools/testcpef_ssl.js     # CPEF SSL 3.0 /ac login end-to-end
-node tools/testcpef_club.js    # CPEF cert selection, login (001), unknown user, coins, dynamic cert, custom poll
+node tools/testcpef_club.js    # CPEF cert selection, login (001), coins, custom poll, newsletter, mission download
+node tools/testcpehr_club.js   # Herbert's Revenge cert selection, login (001), coins, progression, item sync
 ```
 
 `testcpef_club.js` requires the certs in `cpef-server/certs/` (see Certificates), a Waddle
 Forever penguin folder, and temporarily edits `polls.json` while testing then restores it.
-Tests back up and restore logs, the penguin JSON they touch, and `polls.json`.
+`testcpehr_club.js` requires the same certs copied to `cpehr-server/certs/`. Tests back up
+and restore logs, the penguin JSON they touch, and `polls.json`.
 
 ## Status / limitations
 
 - **CPGD**: `RequestID=5` (penguin data download / sync) and appearance/progression sync are
   not implemented; unknown requests reply `1`. The Gecko code is for `R59E4Q` (USA, rev 0) only.
-- **CPEF**: WFC/NAS login, account validation, coin upload, and the custom online poll are
-  implemented. Newsletter (RequestID 5/9), mission download (7), main screen (1), and all
-  DGamer/Disney features (accounts, friends, chat, gifts, unlockables) are not implemented yet.
-- CPEF requires a patched ROM copy for the Club Penguin account login (the URL patch above);
-  WFC login works on the original ROM as well. The certificate chain uses Nintendo's original
-  `Wii NWC Prod 1` client CA; private keys are never committed.
+- **CPEF**: WFC/NAS login, account validation, coin upload, custom online poll, newsletter
+  download (RequestID 5/9) and mission download (RequestID 7) are implemented. Progression
+  upload (RequestID 1) is accepted with an empty reply. All DGamer/Disney features (accounts,
+  friends, chat, gifts, unlockables) are not implemented yet.
+- **Herbert's Revenge**: WFC/NAS login, account validation (8), progression upload (1), coin
+  upload (2) and item sync (10) are implemented. DGamer/Disney features are not implemented.
+- Both DS games require a patched ROM copy for the Club Penguin account login (the URL patch
+  above); WFC login works on the original ROM as well. The certificate chain uses Nintendo's
+  original `Wii NWC Prod 1` client CA; private keys are never committed.
 
 ## Credits
 
@@ -394,5 +465,7 @@ Tests back up and restore logs, the penguin JSON they touch, and `polls.json`.
   and CPEF URL patch approach inspired by `ericfox5/CP-Chilled-DS-Patch` (BPS tooling/`epflib.py`).
 - Gecko OS by brkirch, Nuke, Y.S, Kenobi; Wii Remote Plus rebuild: `iGlitch/GeckoOS`.
 - `dwc-server-advanced` (WiiListZ) for the DS/Wii SSL 3.0 and certificate-chain reference.
-- Waddle Forever for the account data format.
+- Waddle Forever for the account data format, newspaper issue text and website artwork.
+- Preserved CPEF DLC save published with TASVideos movie #8393 (The Puffle Pranksters mission).
+- Herbert's Revenge (CY9E) ROM and protocol analysis; BPS patch generated with `tools/make_bps_hr.py`.
 - devkitPro/libogc, capstone (RE scripts), ndspy.

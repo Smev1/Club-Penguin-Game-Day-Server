@@ -140,6 +140,15 @@ function httpPost(urlPath, body, contentType) {
     req.end(body);
   });
 }
+function httpPostBuffer(urlPath, body, contentType) {
+  return new Promise((resolve, reject) => {
+    const req = require('http').request({ host: '127.0.0.1', port: PORT, path: urlPath, method: 'POST', headers: { Host: 'console.clubpenguin.com', 'Content-Type': contentType || 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      const chunks = []; res.on('data', (c) => chunks.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks), headers: res.headers }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -229,7 +238,30 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('poll vote ->', r7.status, JSON.stringify(voteBody), '| expected:', JSON.stringify(expectVoteBody), '| votes:', JSON.stringify(votesBefore), '->', JSON.stringify(poll2.votes));
     const pollVoteOk = r7.status === 200 && voteBody === expectVoteBody && (!votesBefore || poll2.votes[1] === votesBefore[1] + 1);
 
-    ok = verifyOk && unknownOk && coinOk && nasOk && hostCertOk && pollGetOk && pollVoteOk;
+    // 7. Newsletter: RequestID 5 returns topStory_tips_joke_icon1_icon2_icon3;
+    //    RequestID 9 returns the raw 10592-byte palette + 4bpp image.
+    const newsCfg = JSON.parse(fs.readFileSync(path.join(root, 'cpef-server', 'newsletter.json'), 'utf8'));
+    const expectNews = [newsCfg.topStory, newsCfg.tips, newsCfg.joke, ...newsCfg.icons].join('_');
+    const newsReq = multipart({ SessionID: '0016568331f9', SVLToken: 'NDS/SVCLOC/TOKEN', ProductID: '1', RequestID: '5', Language: '1' });
+    const rNews = await ssl3Post(postReq('/submit_uk.php', newsReq.body, newsReq.contentType));
+    const newsBody = rNews.resp.split('\r\n\r\n')[1] || '';
+    console.log('newsletter text ->', JSON.stringify(newsBody), '| expected:', JSON.stringify(expectNews));
+    const newsTextOk = rNews.resp.startsWith('HTTP/1.1 200') && newsBody === expectNews;
+    const imgReq = multipart({ SessionID: '0016568331f9', SVLToken: 'NDS/SVCLOC/TOKEN', ProductID: '1', RequestID: '9', Language: '1' });
+    const rImg = await httpPostBuffer('/submit_uk.php', imgReq.body, imgReq.contentType);
+    const expectedImg = fs.readFileSync(path.join(root, 'cpef-server', 'newsletter-image.bin'));
+    const imgOk = rImg.status === 200 && rImg.body.length === 10592 && rImg.body.equals(expectedImg);
+    console.log('newsletter image ->', rImg.status, rImg.body.length, 'bytes | exact match:', imgOk, '| content-length:', rImg.headers['content-length']);
+    const newsletterOk = newsTextOk && imgOk;
+
+    // 8. Mission download: RequestID 7 returns the raw mission archive.
+    const missionReq = multipart({ SessionID: '0016568331f9', SVLToken: 'NDS/SVCLOC/TOKEN', ProductID: '1', RequestID: '7', Language: '1' });
+    const rMission = await httpPostBuffer('/submit_uk.php', missionReq.body, missionReq.contentType);
+    const expectedMission = fs.readFileSync(path.join(root, 'cpef-server', 'mission.arc'));
+    const missionOk = rMission.status === 200 && rMission.body.length === expectedMission.length && rMission.body.equals(expectedMission);
+    console.log('mission download ->', rMission.status, rMission.body.length, 'bytes | exact match:', missionOk, '| content-length:', rMission.headers['content-length']);
+
+    ok = verifyOk && unknownOk && coinOk && nasOk && hostCertOk && pollGetOk && pollVoteOk && newsletterOk && missionOk;
     console.log('PASS:', ok);
   } catch (e) { console.error('TEST ERROR', e); }
   finally {

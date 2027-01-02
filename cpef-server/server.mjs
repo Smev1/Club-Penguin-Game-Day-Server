@@ -144,7 +144,11 @@ function handlePr(req, res, body, log) {
 //   RequestID 2 = UPLOAD_COINS (UserName, Amount) -> str(amount)
 //   RequestID 3 = ONLINE_POLL -> poll text
 //   RequestID 4 = POLL_SELECT (PollSelection) -> "25%"
-//   RequestID 5 / 9 = NEWSLETTER / DOWNLOAD_NEWSLETTER -> text
+//   RequestID 5 = NEWSLETTER -> topStory_tips_joke_icon1_icon2_icon3
+//   RequestID 9 = DOWNLOAD_NEWSLETTER -> 10592-byte 4bpp image:
+//                 32-byte BGR555 palette (16 colours) + 10560-byte 220x96 bitmap
+//   RequestID 7 = MISSION_DOWNLOAD -> downloadable mission archive (< 0xC860 bytes),
+//                 written by the game to /download.arc and stored in the save at 0x100
 // Accounts are the Waddle Forever penguins: any password is accepted for a
 // Waddle Forever penguin name (same rule as cpgd-server), unknown names fail.
 // ---------------------------------------------------------------------------
@@ -281,8 +285,14 @@ function parseSubmitFields(req, body) {
 }
 
 function sendText(res, text) {
-  res.writeHead(200, { 'content-type': 'text/plain' });
-  res.end(text);
+  const body = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
+  res.writeHead(200, { 'content-type': 'text/plain', 'content-length': body.length });
+  res.end(body);
+}
+
+function sendBinary(res, body) {
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
+  res.end(body);
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +409,124 @@ function handlePollRequest(requestId, f, log) {
   return reply;
 }
 
+// ---------------------------------------------------------------------------
+// Downloadable newsletter (RequestID 5 = text + icons, RequestID 9 = image)
+//
+// The DS stores the newsletter in the save file as a 0x2CF0-byte block:
+//   0x000..0x12B  Top Story    (UTF-16LE, max 150 chars)
+//   0x12C..0x257  Tips         (UTF-16LE, max 150 chars)
+//   0x258..0x383  Joke         (UTF-16LE, max 150 chars)
+//   0x384..0x38F  3 x u32 icon IDs  (NewsIcons/<id>)
+//   0x390..0x52F  16 x u16 BGR555 palette
+//   0x530..0x2CEF 220x96 4bpp bitmap (low nibble = left pixel, 10560 bytes)
+// The server sends the text fields in RequestID 5 as:
+//   <topStory>_<tips>_<joke>_<icon1>_<icon2>_<icon3>
+// and the last 10592 bytes (palette + bitmap) as the raw RequestID 9 reply.
+// Edit newsletter.json to change the text/icons; newsletter-image.bin holds the
+// image (rebuild it with tools/build_newsletter.mjs, which uses Club Penguin
+// Times issue #274 text/artwork from the Waddle Forever files).
+// ---------------------------------------------------------------------------
+const NEWSLETTER_PATH = path.join(ROOT, 'newsletter.json');
+const NEWSLETTER_IMAGE_PATH = path.join(ROOT, 'newsletter-image.bin');
+const NEWSLETTER_IMAGE_SIZE = 10592;
+const DEFAULT_NEWSLETTER = {
+  topStory: 'The Director needs YOU. Have you received an invitation to be part of the Elite Penguin Force? Accept the challenge and report for duty!',
+  tips: "Red puffles love to get in on all the action of Catchin' Waves.",
+  joke: "Q. What is a skunk's favorite sandwich? A. Peanut butter and smelly!",
+  icons: [5, 11, 16],
+};
+
+function cleanNewsletterText(v) {
+  return String(v == null ? '' : v)
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/_/g, ' ')
+    .replace(/[^\x20-\x7e]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 150);
+}
+
+function cleanIconIndex(v, fallback) {
+  const n = Number.parseInt(v, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(99, n));
+}
+
+function loadNewsletterConfig() {
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(NEWSLETTER_PATH, 'utf8')); } catch (e) { cfg = null; }
+  if (!cfg || typeof cfg !== 'object') cfg = DEFAULT_NEWSLETTER;
+  const topStory = cleanNewsletterText(cfg.topStory != null ? cfg.topStory : cfg.top_story) || DEFAULT_NEWSLETTER.topStory;
+  const tips = cleanNewsletterText(cfg.tips != null ? cfg.tips : cfg.tipsAndSecrets) || DEFAULT_NEWSLETTER.tips;
+  const joke = cleanNewsletterText(cfg.joke) || DEFAULT_NEWSLETTER.joke;
+  const rawIcons = Array.isArray(cfg.icons) ? cfg.icons : DEFAULT_NEWSLETTER.icons;
+  const icons = [0, 1, 2].map((i) => cleanIconIndex(rawIcons[i], DEFAULT_NEWSLETTER.icons[i]));
+  return { topStory, tips, joke, icons };
+}
+
+let newsletterImageCache = { mtimeMs: -1, buf: null };
+function fallbackNewsletterImage() {
+  // Solid teal image with a valid 16-colour palette, used only if the .bin is missing.
+  const buf = Buffer.alloc(NEWSLETTER_IMAGE_SIZE);
+  for (let i = 0; i < 16; i++) buf.writeUInt16LE(i === 0 ? 0x7c1f : 0x7fff, i * 2);
+  return buf;
+}
+function loadNewsletterImage() {
+  try {
+    const st = fs.statSync(NEWSLETTER_IMAGE_PATH);
+    if (st.size === NEWSLETTER_IMAGE_SIZE) {
+      if (!newsletterImageCache.buf || newsletterImageCache.mtimeMs !== st.mtimeMs) {
+        newsletterImageCache = { mtimeMs: st.mtimeMs, buf: fs.readFileSync(NEWSLETTER_IMAGE_PATH) };
+      }
+      return newsletterImageCache.buf;
+    }
+  } catch (e) {}
+  return fallbackNewsletterImage();
+}
+
+// ---------------------------------------------------------------------------
+// Downloadable mission (RequestID 7)
+//
+// The reply is the raw mission archive (the same format as /download.arc,
+// ending in a CRC32). The game writes it to /download.arc and copies it into
+// the save at 0x100; the archive must be smaller than 0xC860 bytes. The default
+// mission.arc is "The Puffle Pranksters" downloadable mission, extracted from
+// the preserved DLC save released with TASVideos movie #8393.
+// ---------------------------------------------------------------------------
+const MISSION_ARC_PATH = path.join(ROOT, 'mission.arc');
+const MISSION_ARC_MAX = 0xc860;
+
+function crc32(buf) {
+  let c = ~0;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+  }
+  return (~c) >>> 0;
+}
+
+let missionArcCache = { mtimeMs: -1, buf: null };
+function loadMissionArc() {
+  try {
+    const st = fs.statSync(MISSION_ARC_PATH);
+    if (st.size > 8 && st.size < MISSION_ARC_MAX) {
+      if (!missionArcCache.buf || missionArcCache.mtimeMs !== st.mtimeMs) {
+        const buf = fs.readFileSync(MISSION_ARC_PATH);
+        const stored = buf.readUInt32LE(buf.length - 4);
+        if (crc32(buf.subarray(0, buf.length - 4)) !== stored) {
+          console.log('mission.arc CRC mismatch, serving empty archive');
+          return Buffer.alloc(0);
+        }
+        missionArcCache = { mtimeMs: st.mtimeMs, buf };
+      }
+      return missionArcCache.buf;
+    }
+  } catch (e) {}
+  return Buffer.alloc(0);
+}
+
 function handleSubmitUk(req, res, body, log) {
   const f = parseSubmitFields(req, body);
   log.fields = f;
@@ -443,8 +571,30 @@ function handleSubmitUk(req, res, body, log) {
     sendText(res, reply);
     return;
   }
+  if (requestId === '5') {
+    // NEWSLETTER: metadata/text; the game parses 3 strings + 3 icon numbers.
+    const conf = loadNewsletterConfig();
+    const reply = [conf.topStory, conf.tips, conf.joke, ...conf.icons].join('_');
+    log.reply = { ok: true, requestId, newsletter: conf, body: reply };
+    sendText(res, reply);
+    return;
+  }
+  if (requestId === '9') {
+    // DOWNLOAD_NEWSLETTER: raw 10592-byte palette + 4bpp bitmap.
+    const img = loadNewsletterImage();
+    log.reply = { ok: true, requestId, bytes: img.length, sha256: crypto.createHash('sha256').update(img).digest('hex').slice(0, 16) };
+    sendBinary(res, img);
+    return;
+  }
+  if (requestId === '7') {
+    // MISSION_DOWNLOAD: raw downloadable mission archive (< 0xC860 bytes).
+    const arc = loadMissionArc();
+    log.reply = { ok: arc.length > 0, requestId, bytes: arc.length, sha256: arc.length ? crypto.createHash('sha256').update(arc).digest('hex').slice(0, 16) : null };
+    if (arc.length) sendBinary(res, arc);
+    else sendText(res, '');
+    return;
+  }
   let reply = '';
-  if (requestId === '5' || requestId === '9') reply = 'Test!';
   log.reply = { ok: true, requestId, body: reply };
   sendText(res, reply);
 }
