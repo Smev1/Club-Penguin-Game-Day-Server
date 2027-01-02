@@ -5,8 +5,8 @@ const dgram = require('dgram');
 const http = require('http');
 const { spawn } = require('child_process');
 const root = path.join(__dirname, '..');
-const logPath = path.join(root, 'cpef-server', 'logs', 'requests.jsonl');
-const dnsLog = path.join(root, 'cpef-server', 'logs', 'dns.log');
+const logPath = path.join(root, 'server', 'logs', 'requests.jsonl');
+const dnsLog = path.join(root, 'server', 'logs', 'dns.log');
 const logBackup = fs.existsSync(logPath) ? fs.readFileSync(logPath) : null;
 const dnsBackup = fs.existsSync(dnsLog) ? fs.readFileSync(dnsLog) : null;
 
@@ -40,7 +40,7 @@ function postAc(action) {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
-  const child = spawn(process.execPath, [path.join(root, 'cpef-server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: '18081', DNS_PORT: '15354' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: '18081', DNS_PORT: '15354' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; child.stdout.on('data', (c) => out += c); child.stderr.on('data', (c) => out += c);
   try {
     await wait(1200);

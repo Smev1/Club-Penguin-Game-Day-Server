@@ -8,15 +8,15 @@ const crypto = require('crypto');
 const path = require('path');
 const dgram = require('dgram');
 const { spawn } = require('child_process');
-const S = require('../cpef-server/ssl3.js');
+const S = require('../server/ssl3.js');
 const root = path.join(__dirname, '..');
-const certBase = path.join(root, 'cpef-server', 'certs');
+const certBase = path.join(root, 'server', 'certs');
 const PORT = 18083, DNS_PORT = 15356, SSL_PORT = 18445;
 
-const logPath = path.join(root, 'cpef-server', 'logs', 'requests.jsonl');
-const dnsLog = path.join(root, 'cpef-server', 'logs', 'dns.log');
-const rawLog = path.join(root, 'cpef-server', 'logs', 'raw.log');
-const pollsPath = path.join(root, 'cpef-server', 'polls.json');
+const logPath = path.join(root, 'server', 'logs', 'requests.jsonl');
+const dnsLog = path.join(root, 'server', 'logs', 'dns.log');
+const rawLog = path.join(root, 'server', 'logs', 'raw.log');
+const pollsPath = path.join(root, 'server', 'polls.json');
 const backups = {};
 for (const p of [logPath, dnsLog, rawLog, pollsPath]) backups[p] = fs.existsSync(p) ? fs.readFileSync(p) : null;
 
@@ -152,7 +152,7 @@ function httpPostBuffer(urlPath, body, contentType) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-  const child = spawn(process.execPath, [path.join(root, 'cpef-server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: String(PORT), DNS_PORT: String(DNS_PORT), SSL_PORT: String(SSL_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: String(PORT), DNS_PORT: String(DNS_PORT), SSL_PORT: String(SSL_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; child.stdout.on('data', (c) => out += c); child.stderr.on('data', (c) => out += c);
   let ok = false;
   try {
@@ -240,7 +240,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // 7. Newsletter: RequestID 5 returns topStory_tips_joke_icon1_icon2_icon3;
     //    RequestID 9 returns the raw 10592-byte palette + 4bpp image.
-    const newsCfg = JSON.parse(fs.readFileSync(path.join(root, 'cpef-server', 'newsletter.json'), 'utf8'));
+    const newsCfg = JSON.parse(fs.readFileSync(path.join(root, 'server', 'newsletter.json'), 'utf8'));
     const expectNews = [newsCfg.topStory, newsCfg.tips, newsCfg.joke, ...newsCfg.icons].join('_');
     const newsReq = multipart({ SessionID: '0016568331f9', SVLToken: 'NDS/SVCLOC/TOKEN', ProductID: '1', RequestID: '5', Language: '1' });
     const rNews = await ssl3Post(postReq('/submit_uk.php', newsReq.body, newsReq.contentType));
@@ -249,7 +249,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const newsTextOk = rNews.resp.startsWith('HTTP/1.1 200') && newsBody === expectNews;
     const imgReq = multipart({ SessionID: '0016568331f9', SVLToken: 'NDS/SVCLOC/TOKEN', ProductID: '1', RequestID: '9', Language: '1' });
     const rImg = await httpPostBuffer('/submit_uk.php', imgReq.body, imgReq.contentType);
-    const expectedImg = fs.readFileSync(path.join(root, 'cpef-server', 'newsletter-image.bin'));
+    const expectedImg = fs.readFileSync(path.join(root, 'server', 'newsletter-image.bin'));
     const imgOk = rImg.status === 200 && rImg.body.length === 10592 && rImg.body.equals(expectedImg);
     console.log('newsletter image ->', rImg.status, rImg.body.length, 'bytes | exact match:', imgOk, '| content-length:', rImg.headers['content-length']);
     const newsletterOk = newsTextOk && imgOk;
@@ -257,7 +257,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // 8. Mission download: RequestID 7 returns the raw mission archive.
     const missionReq = multipart({ SessionID: '0016568331f9', SVLToken: 'NDS/SVCLOC/TOKEN', ProductID: '1', RequestID: '7', Language: '1' });
     const rMission = await httpPostBuffer('/submit_uk.php', missionReq.body, missionReq.contentType);
-    const expectedMission = fs.readFileSync(path.join(root, 'cpef-server', 'mission.arc'));
+    const expectedMission = fs.readFileSync(path.join(root, 'server', 'mission.arc'));
     const missionOk = rMission.status === 200 && rMission.body.length === expectedMission.length && rMission.body.equals(expectedMission);
     console.log('mission download ->', rMission.status, rMission.body.length, 'bytes | exact match:', missionOk, '| content-length:', rMission.headers['content-length']);
 

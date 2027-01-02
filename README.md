@@ -1,4 +1,4 @@
-# Club Penguin online servers: Game Day (Wii) + Elite Penguin Force / Herbert's Revenge (DS)
+# Club Penguin combined server: Game Day (Wii) + Elite Penguin Force / Herbert's Revenge (DS)
 
 Local reimplementations of the online services used by:
 
@@ -8,8 +8,8 @@ Local reimplementations of the online services used by:
 - **Club Penguin: Elite Penguin Force - Herbert's Revenge** (DS, `CY9E`, USA) — Nintendo WFC
   login, Club Penguin account validation, progression upload, coin upload and item sync.
 
-All three servers are wired to your real **Waddle Forever** penguin accounts instead of a dummy
-backend. They run on Node.js 18+ (tested on Node 26) and work with:
+All three games are served by **one combined Node.js server** wired to your real **Waddle Forever**
+penguin accounts (tested on Node 26):
 
 - **CPGD**: Dolphin or a real Wii with the retail disc (Gecko OS + Gecko code).
 - **CPEF**: melonDS with a patched copy of the US Rev 2 ROM (one URL changed from `https://`
@@ -25,29 +25,20 @@ repository.
 ## Repository layout
 
 ```
-cpgd-server/                  Club Penguin Game Day (Wii) server
-  server.mjs                  DNS + HTTP (+ optional HTTPS) server
+server/                       Combined server for all three games
+  server.mjs                  DNS + HTTP + SSL 3.0, WFC NAS, CPGD /submit.php, DS /submit_uk.php
+  ssl3.js                     minimal SSL 3.0 server (RC4-MD5 / RC4-SHA) for the DS games
   console-sink.cjs            worker thread for console output
-  gecko_capture.txt           Gecko cheat code source (Dolphin format)
-  set_firewall.ps1            allow UDP 53 / TCP 80 / TCP 443 through Windows Firewall
-  set_hosts.ps1               hosts entries for Dolphin (127.0.0.1)
-  sdcard/                     copy to the Wii SD card root
-    apps/Gecko1931/           Gecko OS 1.9.3.1 rebuild with Wii Remote Plus support
-    codes/R59E4Q.gct          built cheat file for Gecko OS
-    txtcodes/R59E4Q.txt       text copy for Cheat Manager / USB loaders
-cpef-server/                  Club Penguin: Elite Penguin Force (DS) server
-  server.mjs                  DNS + HTTP + SSL 3.0 server, NAS + Club Penguin API + polls
-  ssl3.js                     minimal SSL 3.0 server (RC4-MD5 / RC4-SHA) for the DS
-  polls.json                  active online poll (question, answers, votes) - edit freely
-  newsletter.json             newsletter text + 3 icon IDs - edit freely
-  newsletter-image.bin        raw RequestID 9 newsletter image (palette + 4bpp bitmap)
+  polls.json                  CPEF online poll (question, answers, votes) - edit freely
+  newsletter.json             CPEF newsletter text + 3 icon IDs - edit freely
+  newsletter-image.bin        raw CPEF newsletter image (palette + 4bpp bitmap)
   newsletter.png              preview of the newsletter image
-  mission.arc                 downloadable mission archive served for RequestID 7
-  console-sink.cjs            worker thread for console output
-cpehr-server/                 Club Penguin: Elite Penguin Force - Herbert's Revenge (DS) server
-  server.mjs                  DNS + HTTP + SSL 3.0 server, NAS + Club Penguin API (8/1/2/10)
-  ssl3.js                     minimal SSL 3.0 server (RC4-MD5 / RC4-SHA) for the DS
-  console-sink.cjs            worker thread for console output
+  mission.arc                 CPEF downloadable mission archive served for RequestID 7
+  wii/                        Wii helper assets
+    gecko_capture.txt         Gecko cheat code source for Game Day
+    set_firewall.ps1          allow UDP 53 / TCP 80 through Windows Firewall
+    set_hosts.ps1             hosts entries for Dolphin (127.0.0.1)
+    sdcard/                   copy to the Wii SD card root (Gecko OS + R59E4Q codes)
 patches/
   Club Penguin - Elite Penguin Force (server).bps
                               BPS patch that makes the CPEF console-login URL plain HTTP
@@ -56,7 +47,7 @@ patches/
 tools/                        helper / test / extraction scripts (see below)
 ```
 
-### Accounts = Waddle Forever penguins (shared by all servers)
+### Accounts = Waddle Forever penguins (shared by the server)
 
 Accounts are read from Waddle Forever's penguin data folder:
 
@@ -105,19 +96,20 @@ to trust our local server).
 
 ## Run the server
 
-```
-cd cpgd-server
-node server.mjs
-```
-
-On startup it prints the LAN IP it will hand out to the Wii, e.g.:
+From the repository root:
 
 ```
-cpgd-server DNS listening on udp 0.0.0.0:53 (upstream 8.8.8.8)
-  redirecting naswii.nintendowifi.net, ... -> 192.168.1.50
-  set the Wii's primary DNS to 192.168.1.50
-cpgd-server capture listening on http://0.0.0.0:80
-cpgd-server HTTPS listening on tcp 0.0.0.0:443
+node server/server.mjs
+```
+
+On startup it prints the LAN IP it hands out to the consoles, e.g.:
+
+```
+server DNS listening on udp 0.0.0.0:53 (upstream 8.8.8.8)
+  redirecting *.nintendowifi.net / ... -> 192.168.1.50
+  set the Wii/DS primary DNS to 192.168.1.50
+club-penguin-server listening on http://0.0.0.0:80
+server SSL3 (RC4-MD5/RC4-SHA) listening on tcp 0.0.0.0:443
 ```
 
 ### Environment variables
@@ -133,30 +125,23 @@ cpgd-server HTTPS listening on tcp 0.0.0.0:443
 
 ### Logs
 
-`cpgd-server/logs/` (git-ignored — may contain session tokens): `requests.jsonl`
+`server/logs/` (git-ignored — may contain session tokens): `requests.jsonl`
 (HTTP requests + replies), `dns.log`, `raw.log` (TCP/TLS trace).
 
-### Optional HTTPS listener
+### HTTPS
 
-For TLS clients the server can also listen on 443 with a self-signed certificate placed at
-`cpgd-server/certs/server.crt` and `server.key`. It is **not needed** for the Wii setup below
-(NHTTP is patched to use HTTP); generate it with:
-
-```
-openssl req -x509 -newkey rsa:2048 -nodes \
-  -keyout cpgd-server/certs/server.key -out cpgd-server/certs/server.crt \
-  -days 3650 -config tools/openssl_cpgd.cnf -sha256
-```
-
-The certificate is not committed (git-ignored).
+In the combined server TCP 443 is used by the DS games' SSL 3.0 listener, so Game Day uses
+HTTP through the Gecko code below (the optional CPGD-only HTTPS listener was removed).
+If you only need Game Day and want HTTPS diagnostics, the old per-game server is no longer
+part of this repository; the Gecko HTTP setup is the supported path.
 
 ## Dolphin
 
-1. `powershell -ExecutionPolicy Bypass -File cpgd-server\set_hosts.ps1` (as admin) to point
+1. `powershell -ExecutionPolicy Bypass -File server\wii\set_hosts.ps1` (as admin) to point
    `naswii.nintendowifi.net` and `console.clubpenguin.com` at `127.0.0.1`.
 2. Enable the Gecko code in Dolphin's game properties for `R59E4Q`
    (`%APPDATA%\Dolphin Emulator\GameSettings\R59E4Q.ini`). The code text is
-   `cpgd-server/gecko_capture.txt` (the 59-line NAS URL patch is enough for Dolphin; the
+   `server/wii/gecko_capture.txt` (the 59-line NAS URL patch is enough for Dolphin; the
    5-line NHTTP patch is harmless).
 3. Start the server and log in with a Waddle Forever penguin name.
 
@@ -164,14 +149,14 @@ The certificate is not committed (git-ignored).
 
 Requirements: Homebrew Channel and **Gecko OS** on the SD card. Gecko OS 1.9.3.1 from 2010
 does not support Wii Remote Plus (RVL-CNT-01-TR) remotes — use the rebuild included in
-`cpgd-server/sdcard/apps/Gecko1931/` (from <https://github.com/iGlitch/GeckoOS>, compiled with
+`server/wii/sdcard/apps/Gecko1931/` (from <https://github.com/iGlitch/GeckoOS>, compiled with
 current devkitPro).
 
-1. Copy `cpgd-server/sdcard/` to the SD card root:
+1. Copy `server/wii/sdcard/` to the SD card root:
    `SD:/apps/Gecko1931/`, `SD:/codes/R59E4Q.gct` (and `SD:/data/gecko/codes/R59E4Q.gct` too if
    that folder exists — Gecko OS prefers `data/gecko` when present).
 2. Allow the server through Windows Firewall:
-   `powershell -ExecutionPolicy Bypass -File cpgd-server\set_firewall.ps1` (as admin).
+   `powershell -ExecutionPolicy Bypass -File server\wii\set_firewall.ps1` (as admin).
 3. On the Wii: Internet settings → DNS → Manual → primary = the PC's LAN IP printed by the
    server (secondary `0.0.0.0`). Give the PC a static IP / DHCP reservation — the baked-in
    hostname redirects follow the server's detected LAN IP and will break if it changes.
@@ -181,7 +166,7 @@ current devkitPro).
 
 ### The Gecko code
 
-`cpgd-server/gecko_capture.txt` (64 lines, 528-byte `R59E4Q.gct`):
+`server/wii/gecko_capture.txt` (64 lines, 528-byte `R59E4Q.gct`):
 
 1. **59 lines — NAS URLs over HTTP.** Rewrites the six `https://naswii...` strings in
    `main.dol` (`0x80335450`-`0x80335540`) to `http://...`.
@@ -236,7 +221,7 @@ https://console.clubpenguin.com/submit_uk.php  ->  http://console.clubpenguin.co
 ```
 
 The hostname stays the same and is resolved to the PC by our DNS server, so the login now
-goes over plain HTTP to `cpef-server`. The original ROM is untouched.
+goes over plain HTTP to `server`. The original ROM is untouched.
 
 ### Option A — apply the BPS patch in the browser (no install)
 
@@ -263,9 +248,9 @@ original `.sav` to `<patched name>.sav` to keep your progress.
 
 The DS SSL stack only trusts a certificate chain ending in Nintendo's original
 `Wii NWC Prod 1` client CA (the `clientca.pem` / `clientcakey.pem` files from a standard
-Dolphin Wii NAND). Private keys and generated certificates are git-ignored in `cpef-server/certs/`.
+Dolphin Wii NAND). Private keys and generated certificates are git-ignored in `server/certs/`.
 
-Put these two files in `cpef-server/certs/` (from your Dolphin `Wii` folder or a clean source):
+Put these two files in `server/certs/` (from your Dolphin `Wii` folder or a clean source):
 
 ```
 clientca.pem       Wii NWC Prod 1 client CA (public certificate)
@@ -279,24 +264,23 @@ node tools/make_ds_leaf.js
 ```
 
 This writes `nas-leaf.crt/.key` (for `*.nintendowifi.net`) and `club-leaf.crt/.key` (for
-`*.clubpenguin.com`) into `cpef-server/certs/`. For any other hostname the DS resolves via our
+`*.clubpenguin.com`) into `server/certs/`. For any other hostname the DS resolves via our
 DNS (e.g. Disney/DGamer hosts), `server.mjs` generates a matching leaf on demand in
-`cpef-server/certs/hosts/` (needs OpenSSL; set `OPENSSL` if it is not in the default Git path).
+`server/certs/hosts/` (needs OpenSSL; set `OPENSSL` if it is not in the default Git path).
 
 ## Run the server (melonDS on the same PC)
 
 ```
-cd cpef-server
-node server.mjs
+node server/server.mjs
 ```
 
 Expected output:
 
 ```
-cpef-server DNS listening on udp 0.0.0.0:53 (upstream 8.8.8.8)
+server DNS listening on udp 0.0.0.0:53 (upstream 8.8.8.8)
   redirecting *.nintendowifi.net / *.disney.go.com / ... -> 192.168.x.x
-cpgd-cpef capture listening on http://0.0.0.0:80
-cpef-server SSL3 (RC4-MD5/RC4-SHA) listening on tcp 0.0.0.0:443 (certs: nas-leaf, club-leaf)
+club-penguin-server listening on http://0.0.0.0:80
+server SSL3 (RC4-MD5/RC4-SHA) listening on tcp 0.0.0.0:443 (certs: nas-leaf, club-leaf)
 ```
 
 1. In melonDS: Config → Wi-Fi settings → **Direct mode off** (indirect mode gives the DS
@@ -311,7 +295,7 @@ cpef-server SSL3 (RC4-MD5/RC4-SHA) listening on tcp 0.0.0.0:443 (certs: nas-leaf
 5. Online Poll works from the same menu (see below). Download Newsletter and Download Mission
    also work once the profile is not a Guest profile (they use the same WFC connection).
 
-### Environment variables (cpef-server)
+### Environment variables (server)
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -326,12 +310,12 @@ cpef-server SSL3 (RC4-MD5/RC4-SHA) listening on tcp 0.0.0.0:443 (certs: nas-leaf
 
 ### Logs
 
-`cpef-server/logs/` (git-ignored — may contain tokens): `requests.jsonl` (HTTP requests +
+`server/logs/` (git-ignored — may contain tokens): `requests.jsonl` (HTTP requests +
 replies), `dns.log`, `raw.log` (TCP/SSL3 trace lines).
 
 ## Custom polls
 
-The game's **Online Poll** is configured entirely by `cpef-server/polls.json`. The file is
+The game's **Online Poll** is configured entirely by `server/polls.json`. The file is
 re-read on every request, so edits apply immediately without restarting the server.
 
 ```json
@@ -377,19 +361,19 @@ reply into integer percentages displayed as `n%` next to each answer.
 
 ## Newsletter and mission download
 
-- **Newsletter**: `cpef-server/newsletter.json` holds `topStory`, `tips`, `joke` (max 150
+- **Newsletter**: `server/newsletter.json` holds `topStory`, `tips`, `joke` (max 150
   chars, ASCII, no `_`) and `icons` (three `NewsIcons/<id>` indices, default `[5, 11, 16]`).
   RequestID 5 returns those joined by `_`; RequestID 9 returns `newsletter-image.bin`
   (32-byte 16-colour palette + 10,560-byte 220x96 4bpp bitmap). The default text is from
   Club Penguin Times issue #274 in Waddle Forever; `tools/build_newsletter.mjs` rebuilds the
   image from Waddle Forever's logo/penguin assets. `newsletter.png` is a preview.
-- **Mission**: RequestID 7 returns `cpef-server/mission.arc` (raw `/download.arc` archive,
+- **Mission**: RequestID 7 returns `server/mission.arc` (raw `/download.arc` archive,
   must be under `0xC860` bytes). The default archive is *The Puffle Pranksters* DLC mission
   extracted from the preserved DLC save published with TASVideos movie #8393
   (`tools/extract_download_arc.mjs`).
 
 More CPEF details (protocol notes, ROM structure, tools) are in
-[`cpef-server/README.md`](cpef-server/README.md).
+[`server/README.md`](server/README.md).
 
 ---
 
@@ -418,14 +402,14 @@ python tools/patch_cpehr_http.py "<clean CY9E ROM>.nds" "<out ROM>.nds"
 ```
 
 The patch changes only `https://console.clubpenguin.com/submit_uk.php` to `http://` in
-overlay 0. Put the patched ROM in `cpehr-server/` (or anywhere) and run:
+overlay 0. Put the patched ROM anywhere outside the repository and run:
 
 ```
-node cpehr-server/server.mjs
+node server/server.mjs
 ```
 
-Stop the other DS server first: both listen on UDP 53, TCP 80 and TCP 443. Full protocol
-notes are in [`cpehr-server/README.md`](cpehr-server/README.md).
+The combined server handles Game Day, CPEF and Herbert's Revenge at the same time; full
+protocol notes are in [`server/README.md`](server/README.md).
 
 ## Tests
 
@@ -441,10 +425,9 @@ node tools/testcpef_club.js    # CPEF cert selection, login (001), coins, custom
 node tools/testcpehr_club.js   # Herbert's Revenge cert selection, login (001), coins, progression, item sync
 ```
 
-`testcpef_club.js` requires the certs in `cpef-server/certs/` (see Certificates), a Waddle
-Forever penguin folder, and temporarily edits `polls.json` while testing then restores it.
-`testcpehr_club.js` requires the same certs copied to `cpehr-server/certs/`. Tests back up
-and restore logs, the penguin JSON they touch, and `polls.json`.
+All `test*.js` scripts now start the combined `server/server.mjs` on alternate ports. They
+require the certs in `server/certs/` (see Certificates) and a Waddle Forever penguin folder;
+tests back up and restore logs, the penguin JSON they touch, and `polls.json` where used.
 
 ## Status / limitations
 

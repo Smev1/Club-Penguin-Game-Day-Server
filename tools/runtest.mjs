@@ -1,2 +1,2 @@
 process.env.PORT = '8080';
-await import('../cpgd-server/server.mjs');
+await import('../server/server.mjs');

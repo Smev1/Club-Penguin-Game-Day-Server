@@ -1,6 +1,6 @@
 const http = require('http');
 const fs = require('fs');
-const es = fs.readFileSync('cpgd-server/logs/requests.jsonl', 'utf8').trim().split('\n').map(JSON.parse);
+const es = fs.readFileSync('server/logs/requests.jsonl', 'utf8').trim().split('\n').map(JSON.parse);
 const e = es.find(x => x.url === '/submit.php');
 if (!e) { console.log('no submit.php entry'); process.exit(1); }
 const body = Buffer.from(e.bodyHex, 'hex');

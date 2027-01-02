@@ -6,8 +6,8 @@ const dgram = require('dgram');
 const { spawn } = require('child_process');
 
 const root = path.join(__dirname, '..');
-const logPath = path.join(root, 'cpgd-server', 'logs', 'requests.jsonl');
-const dnsLogPath = path.join(root, 'cpgd-server', 'logs', 'dns.log');
+const logPath = path.join(root, 'server', 'logs', 'requests.jsonl');
+const dnsLogPath = path.join(root, 'server', 'logs', 'dns.log');
 const logBackup = fs.existsSync(logPath) ? fs.readFileSync(logPath) : null;
 const dnsLogBackup = fs.existsSync(dnsLogPath) ? fs.readFileSync(dnsLogPath) : null;
 
@@ -60,7 +60,7 @@ function query(name, qtype = 1) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-  const child = spawn(process.execPath, [path.join(root, 'cpgd-server', 'server.mjs')], {
+  const child = spawn(process.execPath, [path.join(root, 'server', 'server.mjs')], {
     cwd: root,
     env: { ...process.env, PORT: '18080', DNS_PORT: '15353' },
     stdio: ['ignore', 'pipe', 'pipe'],

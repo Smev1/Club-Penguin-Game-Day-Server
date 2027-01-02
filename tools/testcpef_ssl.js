@@ -4,13 +4,13 @@ const net = require('net');
 const crypto = require('crypto');
 const path = require('path');
 const { spawn } = require('child_process');
-const S = require('../cpef-server/ssl3.js');
+const S = require('../server/ssl3.js');
 const root = path.join(__dirname, '..');
-const certBase = path.join(root, 'cpef-server', 'certs');
+const certBase = path.join(root, 'server', 'certs');
 const useLeaf = fs.existsSync(path.join(certBase, 'nas-leaf.crt'));
 const cert = fs.readFileSync(path.join(certBase, useLeaf ? 'nas-leaf.crt' : 'server.crt'), 'utf8');
 const pub = crypto.createPublicKey(cert);
-const logPath = path.join(root, 'cpef-server', 'logs', 'requests.jsonl');
+const logPath = path.join(root, 'server', 'logs', 'requests.jsonl');
 const logBackup = fs.existsSync(logPath) ? fs.readFileSync(logPath) : null;
 
 function encDwc(s) { return Buffer.from(s, 'latin1').toString('base64').replace(/\+/g, '.').replace(/\//g, '-').replace(/=+$/, (m) => '*'.repeat(m.length)); }
@@ -83,7 +83,7 @@ function ssl3Post(port, httpReq) {
 }
 
 (async () => {
-  const child = spawn(process.execPath, [path.join(root, 'cpef-server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: '18082', DNS_PORT: '15355', SSL_PORT: '18444' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: '18082', DNS_PORT: '15355', SSL_PORT: '18444' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; child.stdout.on('data', (c) => out += c); child.stderr.on('data', (c) => out += c);
   let ok = false;
   try {

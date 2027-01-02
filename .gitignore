@@ -1,13 +1,8 @@
 # runtime logs (may contain session tokens / game traffic)
-cpgd-server/logs/
-cpgd-server/backup/
-cpef-server/logs/
-cpehr-server/logs/
+server/logs/
 
 # TLS certificates and private keys (generate locally, never commit)
-cpgd-server/certs/
-cpef-server/certs/
-cpehr-server/certs/
+server/certs/
 tools/ds_leaf_tmp/
 
 # game ROMs, saves, disc images and extracted game data (never commit)
@@ -15,10 +10,6 @@ tools/ds_leaf_tmp/
 *.sav
 *.wbfs
 *.gcm
-cpef-server/*.nds
-cpef-server/*.sav
-cpehr-server/*.nds
-cpehr-server/*.sav
 extract/
 extract-cpef/
 extract-cpehr/

@@ -10,7 +10,7 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 const root = path.join(__dirname, '..');
-const logPath = path.join(root, 'cpgd-server', 'logs', 'requests.jsonl');
+const logPath = path.join(root, 'server', 'logs', 'requests.jsonl');
 const penguinDir = process.env.WF_DATA_DIR || (process.platform === 'win32'
   ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'WaddleForever', 'data', 'penguins')
   : path.join(os.homedir(), '.config', 'WaddleForever', 'data', 'penguins'));

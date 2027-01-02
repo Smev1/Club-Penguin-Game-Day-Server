@@ -1,13 +1,14 @@
-// Club Penguin: Elite Penguin Force - Herbert's Revenge (Nintendo DS, CY9E) local server.
-// Run: node cpehr-server/server.mjs
+// Combined Club Penguin local server:
+//   - Club Penguin Game Day (Wii, R59E4Q)          -> /submit.php
+//   - Elite Penguin Force (DS, CLPE)               -> /submit_uk.php
+//   - Elite Penguin Force: Herbert's Revenge (CY9E)-> /submit_uk.php
+// Run: node server/server.mjs
 //
-// - DNS on UDP 53: sends the game's online hostnames to this PC and forwards
+// - DNS on UDP 53: sends the games' online hostnames to this PC and forwards
 //   everything else to UPSTREAM_DNS.
-// - HTTP on TCP 80: Nintendo WFC NAS (/ac), profanity (/pr) and a logging
-//   catch-all for the Disney DGamer endpoints (not implemented yet).
-//
-// Based on the cpgd-server project: DWC requests use the same DWC base64 form
-// encoding and the same plain text /ac replies.
+// - HTTP on TCP 80 + SSL 3.0 on TCP 443: Nintendo WFC NAS (/ac), profanity
+//   (/pr), Club Penguin console API (both games), and a logging catch-all for
+//   the Disney DGamer endpoints (not implemented yet).
 import http from 'node:http';
 import net from 'node:net';
 import dgram from 'node:dgram';
@@ -130,23 +131,40 @@ function handlePr(req, res, body, log) {
   const f = parseDwcForm(body.toString('latin1'));
   log.fields = {};
   for (const [k, v] of Object.entries(f)) log.fields[k] = v.toString('latin1');
-  const reply = { returncd: '000', prwords: '' };
+  // Wii sends UTF-16BE tab-separated words; accept all words as clean.
+  const raw = f.words ? f.words.toString('latin1') : '';
+  let words = '';
+  if (raw) {
+    const dec = Buffer.from(raw, 'latin1');
+    for (let i = 0; i + 1 < dec.length; i += 2) {
+      const c = dec.readUInt16BE(i);
+      if (c === 0) break;
+      words += String.fromCharCode(c);
+    }
+  }
+  const list = words ? words.split('\t') : [];
+  const prwords = list.map(() => '0').join('');
+  const reply = { returncd: '000', prwords };
   log.reply = reply;
   writeDwcReply(res, reply);
 }
 
 // ---------------------------------------------------------------------------
-// Club Penguin account API (console.clubpenguin.com/submit_uk.php)
-// Herbert's Revenge (CY9E) protocol: multipart/form-data or url-encoded POST
-// with plain-text replies.
-//   RequestID 8  = ACCOUNT_VALIDATION (UserName, Password) -> "001" on success,
-//                  empty reply on failure (unknown username)
-//   RequestID 1  = PROGRESSION_UPLOAD (UserName, Password, ProgressionData) -> nonzero ("1")
-//   RequestID 2  = UPLOAD_COINS (UserName, Password, Amount) -> str(amount)
-//   RequestID 10 = ITEM_SYNC (UserName, Password, Length, Items) -> 12-char
-//                  '0'/'1' item string (echoed so the save keeps its own items)
+// Club Penguin DS account API (console.clubpenguin.com/submit_uk.php)
+// CPEF (CLPE) + Herbert's Revenge (CY9E): multipart/form-data or url-encoded
+// POST with plain-text replies.
+//   RequestID 8 = ACCOUNT_VALIDATION (UserName, Password) -> "001" on success,
+//                 empty reply on failure (unknown username)
+//   RequestID 2 = UPLOAD_COINS (UserName, Amount) -> str(amount)
+//   RequestID 3 = ONLINE_POLL -> poll text
+//   RequestID 4 = POLL_SELECT (PollSelection) -> "25%"
+//   RequestID 5 = NEWSLETTER -> topStory_tips_joke_icon1_icon2_icon3
+//   RequestID 9 = DOWNLOAD_NEWSLETTER -> 10592-byte 4bpp image:
+//                 32-byte BGR555 palette (16 colours) + 10560-byte 220x96 bitmap
+//   RequestID 7 = MISSION_DOWNLOAD -> downloadable mission archive (< 0xC860 bytes),
+//                 written by the game to /download.arc and stored in the save at 0x100
 // Accounts are the Waddle Forever penguins: any password is accepted for a
-// Waddle Forever penguin name (same rule as cpgd-server), unknown names fail.
+// Waddle Forever penguin name (same as all servers), unknown names fail.
 // ---------------------------------------------------------------------------
 const WF_DATA_DIR = process.env.WF_DATA_DIR || path.join(
   process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
@@ -239,6 +257,17 @@ function refreshAccount(acc) {
   } catch (e) {}
 }
 
+function ints(text) {
+  return String(text || '').split('_').map((p) => parseInt(p, 10) || 0);
+}
+
+function mergeMax(oldArr, newArr) {
+  const n = Math.max(oldArr.length, newArr.length);
+  const out = [];
+  for (let i = 0; i < n; i++) out[i] = Math.max(oldArr[i] || 0, newArr[i] || 0);
+  return out;
+}
+
 const ACCOUNTS = loadWaddleAccounts();
 
 // The DS sends submit_uk.php as multipart/form-data (one part per field, each
@@ -286,7 +315,246 @@ function sendText(res, text) {
   res.end(body);
 }
 
+function sendBinary(res, body) {
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
+  res.end(body);
+}
+
+// ---------------------------------------------------------------------------
+// Custom online polls (RequestID 3 = get poll, RequestID 4 = vote + results)
+//
+// Polls live in server/polls.json and are re-read on every request, so
+// editing the file takes effect without restarting the server:
+//   {
+//     "active": 0,
+//     "polls": [
+//       { "question": "...", "answers": ["...", "..."], "votes": [0, 0] }
+//     ]
+//   }
+// A poll has a question and 1-4 answers (max 4 shown by the game UI). Use
+// either "votes" (the server increments the chosen answer and computes the
+// percentages) or "percentages" (fixed results, e.g. [50, 50]).
+//
+// Protocol (discovered from the game's response parser):
+//   RequestID 3 reply: <question>_<answer1>_<answer2>...  ('_' separated;
+//     first field = poll question, the rest = answer choices)
+//   RequestID 4 sends PollSelection = 0-based answer index (0..3); reply:
+//     <pct1>_<pct2>...  (one integer percentage per answer, displayed as n%)
+// Underscores are not allowed inside poll text (they are the field delimiter);
+// they are replaced with spaces.
+// ---------------------------------------------------------------------------
+const POLLS_PATH = path.join(ROOT, 'polls.json');
+const DEFAULT_POLLS = {
+  active: 0,
+  polls: [
+    {
+      question: 'What is your favourite Elite Penguin Force minigame?',
+      answers: ['Ice Fishing', 'Cart Surfer', 'Dance Challenge', 'Jet Pack'],
+      votes: [0, 0, 0, 0],
+    },
+  ],
+};
+
+function cleanPollText(v) {
+  return String(v == null ? '' : v).replace(/_/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
+}
+
+function ensurePollsFile() {
+  if (!fs.existsSync(POLLS_PATH)) {
+    fs.writeFileSync(POLLS_PATH, JSON.stringify(DEFAULT_POLLS, null, 2) + '\n');
+  }
+}
+
+function loadPollsConfig() {
+  ensurePollsFile();
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(POLLS_PATH, 'utf8')); } catch (e) { cfg = null; }
+  let list = [];
+  let active = 0;
+  if (Array.isArray(cfg)) list = cfg;
+  else if (cfg && Array.isArray(cfg.polls)) { list = cfg.polls; active = Number(cfg.active) || 0; }
+  else if (cfg && typeof cfg === 'object' && cfg.question) list = [cfg];
+  if (!list.length) { list = DEFAULT_POLLS.polls; active = 0; }
+  const idx = ((Math.trunc(active) % list.length) + list.length) % list.length;
+  const raw = list[idx] || {};
+  const answers = (Array.isArray(raw.answers) ? raw.answers : []).slice(0, 4).map(cleanPollText).filter((s) => s.length);
+  const question = cleanPollText(raw.question) || 'Poll';
+  return { cfg, list, idx, active: raw, question, answers };
+}
+
+function pollPercentages(poll, answers) {
+  const n = answers.length;
+  let pct = new Array(n).fill(0);
+  if (Array.isArray(poll.votes) && poll.votes.length) {
+    const votes = poll.votes.map((v) => Math.max(0, Number(v) || 0));
+    while (votes.length < n) votes.push(0);
+    const total = votes.slice(0, n).reduce((a, b) => a + b, 0);
+    if (total > 0) {
+      for (let i = 0; i < n; i++) pct[i] = Math.floor((votes[i] / total) * 100 + 0.5);
+      const diff = 100 - pct.reduce((a, b) => a + b, 0);
+      if (diff !== 0) {
+        let k = 0;
+        for (let i = 1; i < n; i++) if (pct[i] > pct[k]) k = i;
+        pct[k] = Math.max(0, Math.min(100, pct[k] + diff));
+      }
+    }
+  } else if (Array.isArray(poll.percentages)) {
+    pct = poll.percentages.slice(0, n).map((v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0))));
+    while (pct.length < n) pct.push(0);
+  }
+  return pct;
+}
+
+function handlePollRequest(requestId, f, log) {
+  const conf = loadPollsConfig();
+  const { question, answers } = conf;
+  if (requestId === '3') {
+    const reply = [question, ...answers].join('_');
+    log.reply = { ok: true, requestId, poll: question, answers, body: reply };
+    return reply;
+  }
+  // RequestID 4: PollSelection is the 0-based answer index sent by the poll screen.
+  const selection = parseInt(String(f.PollSelection != null ? f.PollSelection : '').trim(), 10);
+  const poll = conf.active;
+  if (Array.isArray(poll.votes)) {
+    if (Number.isInteger(selection) && selection >= 0 && selection < answers.length) {
+      while (poll.votes.length < answers.length) poll.votes.push(0);
+      poll.votes[selection] = (Number(poll.votes[selection]) || 0) + 1;
+      try {
+        if (Array.isArray(conf.cfg)) conf.cfg[conf.idx] = poll;
+        else if (conf.cfg && Array.isArray(conf.cfg.polls)) conf.cfg.polls[conf.idx] = poll;
+        else conf.cfg = poll;
+        fs.writeFileSync(POLLS_PATH, JSON.stringify(conf.cfg, null, 2) + '\n');
+      } catch (e) { log.pollWriteError = String(e); }
+    }
+  }
+  const pct = pollPercentages(poll, answers);
+  const reply = pct.join('_');
+  log.reply = { ok: true, requestId, poll: question, selection: Number.isInteger(selection) ? selection : null, percentages: pct, body: reply };
+  return reply;
+}
+
+// ---------------------------------------------------------------------------
+// Downloadable newsletter (RequestID 5 = text + icons, RequestID 9 = image)
+//
+// The DS stores the newsletter in the save file as a 0x2CF0-byte block:
+//   0x000..0x12B  Top Story    (UTF-16LE, max 150 chars)
+//   0x12C..0x257  Tips         (UTF-16LE, max 150 chars)
+//   0x258..0x383  Joke         (UTF-16LE, max 150 chars)
+//   0x384..0x38F  3 x u32 icon IDs  (NewsIcons/<id>)
+//   0x390..0x52F  16 x u16 BGR555 palette
+//   0x530..0x2CEF 220x96 4bpp bitmap (low nibble = left pixel, 10560 bytes)
+// The server sends the text fields in RequestID 5 as:
+//   <topStory>_<tips>_<joke>_<icon1>_<icon2>_<icon3>
+// and the last 10592 bytes (palette + bitmap) as the raw RequestID 9 reply.
+// Edit newsletter.json to change the text/icons; newsletter-image.bin holds the
+// image (rebuild it with tools/build_newsletter.mjs, which uses Club Penguin
+// Times issue #274 text/artwork from the Waddle Forever files).
+// ---------------------------------------------------------------------------
+const NEWSLETTER_PATH = path.join(ROOT, 'newsletter.json');
+const NEWSLETTER_IMAGE_PATH = path.join(ROOT, 'newsletter-image.bin');
+const NEWSLETTER_IMAGE_SIZE = 10592;
+const DEFAULT_NEWSLETTER = {
+  topStory: 'The Director needs YOU. Have you received an invitation to be part of the Elite Penguin Force? Accept the challenge and report for duty!',
+  tips: "Red puffles love to get in on all the action of Catchin' Waves.",
+  joke: "Q. What is a skunk's favorite sandwich? A. Peanut butter and smelly!",
+  icons: [5, 11, 16],
+};
+
+function cleanNewsletterText(v) {
+  return String(v == null ? '' : v)
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/_/g, ' ')
+    .replace(/[^\x20-\x7e]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 150);
+}
+
+function cleanIconIndex(v, fallback) {
+  const n = Number.parseInt(v, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(99, n));
+}
+
+function loadNewsletterConfig() {
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(NEWSLETTER_PATH, 'utf8')); } catch (e) { cfg = null; }
+  if (!cfg || typeof cfg !== 'object') cfg = DEFAULT_NEWSLETTER;
+  const topStory = cleanNewsletterText(cfg.topStory != null ? cfg.topStory : cfg.top_story) || DEFAULT_NEWSLETTER.topStory;
+  const tips = cleanNewsletterText(cfg.tips != null ? cfg.tips : cfg.tipsAndSecrets) || DEFAULT_NEWSLETTER.tips;
+  const joke = cleanNewsletterText(cfg.joke) || DEFAULT_NEWSLETTER.joke;
+  const rawIcons = Array.isArray(cfg.icons) ? cfg.icons : DEFAULT_NEWSLETTER.icons;
+  const icons = [0, 1, 2].map((i) => cleanIconIndex(rawIcons[i], DEFAULT_NEWSLETTER.icons[i]));
+  return { topStory, tips, joke, icons };
+}
+
+let newsletterImageCache = { mtimeMs: -1, buf: null };
+function fallbackNewsletterImage() {
+  // Solid teal image with a valid 16-colour palette, used only if the .bin is missing.
+  const buf = Buffer.alloc(NEWSLETTER_IMAGE_SIZE);
+  for (let i = 0; i < 16; i++) buf.writeUInt16LE(i === 0 ? 0x7c1f : 0x7fff, i * 2);
+  return buf;
+}
+function loadNewsletterImage() {
+  try {
+    const st = fs.statSync(NEWSLETTER_IMAGE_PATH);
+    if (st.size === NEWSLETTER_IMAGE_SIZE) {
+      if (!newsletterImageCache.buf || newsletterImageCache.mtimeMs !== st.mtimeMs) {
+        newsletterImageCache = { mtimeMs: st.mtimeMs, buf: fs.readFileSync(NEWSLETTER_IMAGE_PATH) };
+      }
+      return newsletterImageCache.buf;
+    }
+  } catch (e) {}
+  return fallbackNewsletterImage();
+}
+
+// ---------------------------------------------------------------------------
+// Downloadable mission (RequestID 7)
+//
+// The reply is the raw mission archive (the same format as /download.arc,
+// ending in a CRC32). The game writes it to /download.arc and copies it into
+// the save at 0x100; the archive must be smaller than 0xC860 bytes. The default
+// mission.arc is "The Puffle Pranksters" downloadable mission, extracted from
+// the preserved DLC save released with TASVideos movie #8393.
+// ---------------------------------------------------------------------------
+const MISSION_ARC_PATH = path.join(ROOT, 'mission.arc');
+const MISSION_ARC_MAX = 0xc860;
+
+function crc32(buf) {
+  let c = ~0;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+  }
+  return (~c) >>> 0;
+}
+
+let missionArcCache = { mtimeMs: -1, buf: null };
+function loadMissionArc() {
+  try {
+    const st = fs.statSync(MISSION_ARC_PATH);
+    if (st.size > 8 && st.size < MISSION_ARC_MAX) {
+      if (!missionArcCache.buf || missionArcCache.mtimeMs !== st.mtimeMs) {
+        const buf = fs.readFileSync(MISSION_ARC_PATH);
+        const stored = buf.readUInt32LE(buf.length - 4);
+        if (crc32(buf.subarray(0, buf.length - 4)) !== stored) {
+          console.log('mission.arc CRC mismatch, serving empty archive');
+          return Buffer.alloc(0);
+        }
+        missionArcCache = { mtimeMs: st.mtimeMs, buf };
+      }
+      return missionArcCache.buf;
+    }
+  } catch (e) {}
+  return Buffer.alloc(0);
+}
+
 function handleSubmitUk(req, res, body, log) {
+  // DS games: CPEF (CLPE) and Herbert's Revenge (CY9E) share submit_uk.php.
+  log.game = 'cpef/cpehr';
   const f = parseSubmitFields(req, body);
   log.fields = f;
   const rawRequestId = f.RequestID != null ? f.RequestID : (f.requestId != null ? f.requestId : '');
@@ -297,7 +565,8 @@ function handleSubmitUk(req, res, body, log) {
   const permOk = (acc) => acc && (acc.pw == null || acc.pw === password);
 
   if (requestId === '8') {
-    // ACCOUNT_VALIDATION: non-empty numeric reply (atoi != 0) = success.
+    // ACCOUNT_VALIDATION (CPEF) / account validation (CY9E):
+    // "001" on success (nonzero for CY9E's atoi check), empty on failure.
     const acc = lookup();
     if (!permOk(acc)) {
       log.reply = { ok: false, requestId, error: acc ? 'wrong password' : 'unknown username', body: '' };
@@ -309,11 +578,12 @@ function handleSubmitUk(req, res, body, log) {
     return;
   }
   if (requestId === '1') {
-    // PROGRESSION_UPLOAD: reply must be nonzero for success.
+    // Progression upload (CPEF and CY9E). CPEF ignores the body; CY9E
+    // requires atoi(reply) != 0, so reply "1" works for both.
     const acc = lookup();
     const valid = permOk(acc);
     const reply = valid ? '1' : '0';
-    log.reply = { ok: valid, requestId, user: valid ? acc.name : null, progression: f.ProgressionData ? String(f.ProgressionData).slice(0, 160) : '', body: reply };
+    log.reply = { ok: valid, requestId, user: valid ? acc.name : null, progression: f.ProgressionData != null ? String(f.ProgressionData).slice(0, 160) : '', body: reply };
     sendText(res, reply);
     return;
   }
@@ -335,7 +605,7 @@ function handleSubmitUk(req, res, body, log) {
     return;
   }
   if (requestId === '10') {
-    // ITEM_SYNC: the game sends Length=12 and Items=<12 bits>; reply must be 12 chars.
+    // CY9E ITEM_SYNC: Length=12 and Items=<12 bits>; reply must be 12 chars.
     // Echo the client's item bits so nothing is added/removed.
     const acc = lookup();
     const valid = permOk(acc);
@@ -345,8 +615,89 @@ function handleSubmitUk(req, res, body, log) {
     sendText(res, reply);
     return;
   }
+  if (requestId === '3' || requestId === '4') {
+    const reply = handlePollRequest(requestId, f, log);
+    sendText(res, reply);
+    return;
+  }
+  if (requestId === '5') {
+    // NEWSLETTER: metadata/text; the game parses 3 strings + 3 icon numbers.
+    const conf = loadNewsletterConfig();
+    const reply = [conf.topStory, conf.tips, conf.joke, ...conf.icons].join('_');
+    log.reply = { ok: true, requestId, newsletter: conf, body: reply };
+    sendText(res, reply);
+    return;
+  }
+  if (requestId === '9') {
+    // DOWNLOAD_NEWSLETTER: raw 10592-byte palette + 4bpp bitmap.
+    const img = loadNewsletterImage();
+    log.reply = { ok: true, requestId, bytes: img.length, sha256: crypto.createHash('sha256').update(img).digest('hex').slice(0, 16) };
+    sendBinary(res, img);
+    return;
+  }
+  if (requestId === '7') {
+    // MISSION_DOWNLOAD: raw downloadable mission archive (< 0xC860 bytes).
+    const arc = loadMissionArc();
+    log.reply = { ok: arc.length > 0, requestId, bytes: arc.length, sha256: arc.length ? crypto.createHash('sha256').update(arc).digest('hex').slice(0, 16) : null };
+    if (arc.length) sendBinary(res, arc);
+    else sendText(res, '');
+    return;
+  }
   log.reply = { ok: false, requestId, error: 'unsupported RequestID', body: '' };
   sendText(res, '');
+}
+
+// ---------------------------------------------------------------------------
+// Club Penguin Game Day (Wii) account API (console.clubpenguin.com/submit.php)
+// url-encoded POST, plain-text replies.
+//   RequestID 5  = VerifyPlayer (Username, Password) -> "1" success, "ID_ERROR"
+//   RequestID 10 = UploadPenguinData (ItemData/HiScoreData/ProgressionData/
+//                  AchievementData) -> 59 underscore-joined ints
+//   RequestID 1  = UploadCoin (Amount) -> amount text; added to Waddle Forever
+// ---------------------------------------------------------------------------
+function handleSubmit(req, res, body, log) {
+  log.game = 'cpgd';
+  const f = parseUrlEncodedForm(body.toString('latin1'));
+  log.fields = f;
+  const requestId = f.RequestID || '';
+  const user = String(f.Username || '').trim().toLowerCase();
+  const password = f.Password || '';
+  const acc = user ? (ACCOUNTS[user] || findWaddleAccount(user)) : null;
+  if (!acc || (acc.pw != null && acc.pw !== password)) {
+    log.reply = { ok: false, requestId, error: acc ? 'wrong password' : 'unknown username', body: 'ID_ERROR' };
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ID_ERROR');
+    return;
+  }
+  refreshAccount(acc);
+  let bodyText;
+  if (requestId === '5') {
+    // VerifyPlayer: account/password validated above; reply must be integer 1.
+    bodyText = '1';
+  } else if (requestId === '10') {
+    // UploadPenguinData: merge the incoming data into the account.
+    acc.items = mergeMax(acc.items, ints(f.ItemData));
+    acc.hiscores = mergeMax(acc.hiscores, ints(f.HiScoreData));
+    acc.progression = mergeMax(acc.progression, ints(f.ProgressionData));
+    acc.achievements = mergeMax(acc.achievements, ints(f.AchievementData));
+    const grant = (acc.grant_items || new Array(38).fill(0)).slice(0, 38).concat(new Array(Math.max(0, 38 - (acc.grant_items || []).length)).fill(0));
+    const items = (acc.items || new Array(38).fill(0)).slice(0, 38).concat(new Array(Math.max(0, 38 - (acc.items || []).length)).fill(0));
+    const owned = [];
+    for (let i = 0; i < 38; i++) owned.push(items[i] || grant[i] ? 1 : 0);
+    const colour = parseInt(acc.colour, 10) || 1;
+    bodyText = [String(colour)].concat(owned.map(String)).concat(new Array(20).fill('1')).join('_');
+  } else if (requestId === '1') {
+    // UploadCoin.
+    const amount = parseInt(f.Amount || '0', 10) || 0;
+    acc.coins += amount;
+    saveAccount(acc);
+    bodyText = String(amount);
+  } else {
+    bodyText = '1';
+  }
+  log.reply = { ok: true, requestId, user: acc.name, body: bodyText };
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end(bodyText);
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +724,8 @@ function handle(req, res) {
         handlePr(req, res, body, entry);
       } else if (req.url.split('?')[0] === '/submit_uk.php') {
         handleSubmitUk(req, res, body, entry);
+      } else if (req.url.split('?')[0] === '/submit.php') {
+        handleSubmit(req, res, body, entry);
       } else if (/conntest/i.test(host || '') || /conntest/.test(req.url)) {
         // WFC connection test
         entry.reply = { ok: true, conntest: true };
@@ -413,7 +766,7 @@ function traceConnection(port) {
 const httpServer = http.createServer(handle);
 httpServer.on('connection', traceConnection(PORT));
 httpServer.listen(PORT, HOST, () => {
-  console.log(`cpehr capture listening on http://${HOST}:${PORT}`);
+  console.log(`club-penguin-server listening on http://${HOST}:${PORT}`);
 });
 
 // The DS DWC library talks to nas.nintendowifi.net over SSL 3.0 with RC4
@@ -514,13 +867,13 @@ if (defaultSpec) {
     });
     ssl3.on('error', (e) => console.log(`SSL3 port ${SSL_PORT} not opened:`, e.code || e.message));
     ssl3.listen(SSL_PORT, HOST, () => {
-      console.log(`cpehr-server SSL3 (RC4-MD5/RC4-SHA) listening on tcp ${HOST}:${SSL_PORT} (certs: ${[nasSpec, clubSpec, fallbackSpec].filter(Boolean).map((s) => s.label).join(', ') || 'on-demand'})`);
+      console.log(`server SSL3 (RC4-MD5/RC4-SHA) listening on tcp ${HOST}:${SSL_PORT} (certs: ${[nasSpec, clubSpec, fallbackSpec].filter(Boolean).map((s) => s.label).join(', ') || 'on-demand'})`);
     });
   } catch (e) {
     console.log('SSL3 listener failed:', e.message);
   }
 } else {
-  console.log('no certificate in cpehr-server/certs, SSL on 443 disabled');
+  console.log('no certificate in server/certs, SSL on 443 disabled');
 }
 
 // ---------------------------------------------------------------------------
@@ -622,9 +975,9 @@ dnsSocket.on('message', (msg, rinfo) => {
   });
   upstream.send(msg, 53, DNS_UPSTREAM);
 });
-dnsSocket.on('error', (e) => console.log(`cpehr-server DNS not started: ${e.code || e.message} (UDP ${DNS_PORT})`));
+dnsSocket.on('error', (e) => console.log(`server DNS not started: ${e.code || e.message} (UDP ${DNS_PORT})`));
 dnsSocket.bind(DNS_PORT, HOST, () => {
-  console.log(`cpehr-server DNS listening on udp ${HOST}:${DNS_PORT} (upstream ${DNS_UPSTREAM})`);
+  console.log(`server DNS listening on udp ${HOST}:${DNS_PORT} (upstream ${DNS_UPSTREAM})`);
   console.log(`  redirecting *.nintendowifi.net / *.disney.go.com / *.go.com / *.disney.com / *.dgamer.com / *.clubpenguin.com -> ${LAN_IP}`);
   console.log(`  set the DS's primary DNS to ${LAN_IP}`);
 });

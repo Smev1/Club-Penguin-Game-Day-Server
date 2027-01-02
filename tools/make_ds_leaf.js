@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const openssl = 'C:/Program Files/Git/usr/bin/openssl.exe';
-const certDir = path.join(__dirname, '..', 'cpef-server', 'certs');
+const certDir = path.join(__dirname, '..', 'server', 'certs');
 const tmp = path.join(__dirname, 'ds_leaf_tmp');
 fs.mkdirSync(tmp, { recursive: true });
 

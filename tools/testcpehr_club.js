@@ -8,14 +8,14 @@ const crypto = require('crypto');
 const path = require('path');
 const dgram = require('dgram');
 const { spawn } = require('child_process');
-const S = require('../cpehr-server/ssl3.js');
+const S = require('../server/ssl3.js');
 const root = path.join(__dirname, '..');
-const certBase = path.join(root, 'cpehr-server', 'certs');
+const certBase = path.join(root, 'server', 'certs');
 const PORT = 18084, DNS_PORT = 15357, SSL_PORT = 18446;
 
-const logPath = path.join(root, 'cpehr-server', 'logs', 'requests.jsonl');
-const dnsLog = path.join(root, 'cpehr-server', 'logs', 'dns.log');
-const rawLog = path.join(root, 'cpehr-server', 'logs', 'raw.log');
+const logPath = path.join(root, 'server', 'logs', 'requests.jsonl');
+const dnsLog = path.join(root, 'server', 'logs', 'dns.log');
+const rawLog = path.join(root, 'server', 'logs', 'raw.log');
 const backups = {};
 for (const p of [logPath, dnsLog, rawLog]) backups[p] = fs.existsSync(p) ? fs.readFileSync(p) : null;
 
@@ -151,7 +151,7 @@ function httpPostBuffer(urlPath, body, contentType) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-  const child = spawn(process.execPath, [path.join(root, 'cpehr-server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: String(PORT), DNS_PORT: String(DNS_PORT), SSL_PORT: String(SSL_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(root, 'server', 'server.mjs')], { cwd: root, env: { ...process.env, PORT: String(PORT), DNS_PORT: String(DNS_PORT), SSL_PORT: String(SSL_PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; child.stdout.on('data', (c) => out += c); child.stderr.on('data', (c) => out += c);
   let ok = false;
   try {

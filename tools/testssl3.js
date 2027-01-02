@@ -1,12 +1,12 @@
-// Self-test for cpef-server/ssl3.js: starts a tiny SSLv3 server and talks to it
+// Self-test for server/ssl3.js: starts a tiny SSLv3 server and talks to it
 // with a matching SSLv3 client (RC4-MD5 / RC4-SHA).
 const fs = require('fs');
 const net = require('net');
 const crypto = require('crypto');
 const path = require('path');
-const S = require('../cpef-server/ssl3.js');
+const S = require('../server/ssl3.js');
 
-const certBase = path.join(__dirname, '..', 'cpef-server', 'certs');
+const certBase = path.join(__dirname, '..', 'server', 'certs');
 const useLeaf = fs.existsSync(path.join(certBase, 'nas-leaf.crt'));
 const key = fs.readFileSync(path.join(certBase, useLeaf ? 'nas-leaf.key' : 'server.key'), 'utf8');
 const cert = fs.readFileSync(path.join(certBase, useLeaf ? 'nas-leaf.crt' : 'server.crt'), 'utf8');
