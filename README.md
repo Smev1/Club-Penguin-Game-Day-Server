@@ -88,11 +88,13 @@ or Waddle Forever may overwrite the updated JSON.
    - profanity check at `/pr`
 2. **Club Penguin account API** — `penguin_maker.rso` POSTs to
    `console.clubpenguin.com/submit.php`:
-   - `RequestID=10` **VerifyPlayer** (Username/Password + ItemData/HiScoreData/ProgressionData/AchievementData)
-     → plain-text 59-integer `_`-joined reply: `colour` + 38 owned-item flags + 20 `1`s.
+   - `RequestID=5` **VerifyPlayer** (`Username`, `Password`) → plain-text `1` on success,
+     `ID_ERROR` for an unknown username.
+   - `RequestID=10` **UploadPenguinData** (`Username`, `Password` + `ItemData`, `HiScoreData`,
+     `ProgressionData`, `AchievementData`) → plain-text 59-integer `_`-joined reply:
+     `colour` + 38 owned-item flags + 20 `1`s.
    - `RequestID=1` **UploadCoin** (`Amount=...`) → reply is the amount as text; the amount is
      added to the penguin's coins in Waddle Forever.
-   - `RequestID=5` (penguin data download) is not implemented yet and replies `1`.
    - Unknown request IDs reply `1`; wrong password or unknown username replies `ID_ERROR`.
 
 The DWC URLs in `main.dol` are `https://` on the retail disc, and the retail RSO URL is
@@ -431,7 +433,7 @@ Run from the repository root:
 
 ```
 node tools/testdns.js          # CPGD DNS answers + forwarding (ports 18080/15353)
-node tools/testwaddle.js       # CPGD VerifyPlayer + coin upload against Waddle Forever Testuser
+node tools/testwaddle.js       # CPGD VerifyPlayer (5), penguin data sync (10), coin upload (1) against Waddle Forever Testuser
 node tools/testcpef.js         # CPEF DNS + /ac smoke test (ports 18081/15354)
 node tools/testssl3.js         # SSL 3.0 server test: RC4-MD5 + RC4-SHA
 node tools/testcpef_ssl.js     # CPEF SSL 3.0 /ac login end-to-end
@@ -446,8 +448,9 @@ and restore logs, the penguin JSON they touch, and `polls.json`.
 
 ## Status / limitations
 
-- **CPGD**: `RequestID=5` (penguin data download / sync) and appearance/progression sync are
-  not implemented; unknown requests reply `1`. The Gecko code is for `R59E4Q` (USA, rev 0) only.
+- **CPGD**: `RequestID=5` (VerifyPlayer), `RequestID=10` (UploadPenguinData sync), and
+  `RequestID=1` (UploadCoin) are implemented; unknown requests reply `1`. The Gecko code is
+  for `R59E4Q` (USA, rev 0) only.
 - **CPEF**: WFC/NAS login, account validation, coin upload, custom online poll, newsletter
   download (RequestID 5/9) and mission download (RequestID 7) are implemented. Progression
   upload (RequestID 1) is accepted with an empty reply. All DGamer/Disney features (accounts,

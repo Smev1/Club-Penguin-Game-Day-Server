@@ -279,8 +279,8 @@ function mergeMax(old, neu) {
 }
 
 // The game POSTs to console.clubpenguin.com/submit.php (url-encoded).
-// RequestID: 1 = UploadCoin (with Amount), 5 = UploadPenguinData,
-// 10 = VerifyPlayer (with Username/Password and the data fields).
+// RequestID: 1 = UploadCoin (with Amount), 5 = VerifyPlayer (login),
+// 10 = UploadPenguinData (sync with ItemData/ProgressionData/HiScoreData/AchievementData).
 // The reply is plain text (not a url-encoded form).
 function handleSubmit(req, res, body, log) {
   const f = parseUrlEncodedForm(body.toString('latin1'));
@@ -306,8 +306,16 @@ function handleSubmit(req, res, body, log) {
   }
   refreshAccount(acc);
   let bodyText;
-  if (requestId === '10') {
-    // VerifyPlayer: merge the incoming data into the account.
+  if (requestId === '5') {
+    // VerifyPlayer: account/password were validated above (ID_ERROR otherwise).
+    // The game expects an integer reply equal to 1 to accept the login.
+    bodyText = '1';
+    log.reply = { ok: true, requestId, user: acc.name, body: bodyText };
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end(bodyText);
+    return;
+  } else if (requestId === '10') {
+    // UploadPenguinData: merge the incoming data into the account.
     acc.items = mergeMax(acc.items, ints(f.ItemData));
     acc.hiscores = mergeMax(acc.hiscores, ints(f.HiScoreData));
     acc.progression = mergeMax(acc.progression, ints(f.ProgressionData));

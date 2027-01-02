@@ -52,13 +52,20 @@ Each HTTP request lands in `logs/requests.jsonl`; DNS lookups land in
 Environment overrides: `PORT` (80), `HOST` (0.0.0.0), `DNS_PORT` (53),
 `CPGD_IP` (auto-detected LAN IP), `UPSTREAM_DNS` (8.8.8.8).
 
+## Club Penguin API (`/submit.php`)
+
+Handlers implemented in `server.mjs` (accounts are Waddle Forever penguins):
+
+| RequestID | Function | Fields | Reply |
+| --- | --- | --- | --- |
+| `5` | VerifyPlayer (login) | `Username`, `Password` | `1` on success; `ID_ERROR` for unknown username |
+| `10` | UploadPenguinData (sync) | `Username`, `Password`, `ItemData`, `HiScoreData`, `ProgressionData`, `AchievementData` | `colour_owned1_..._owned38_1_...` (59 ints) |
+| `1` | UploadCoin | `Username`, `Password`, `Amount` | uploaded amount text; added to Waddle Forever `coins` |
+
 ## Next steps
 
-1. Capture real requests from the game (NAS `/ac`, `/pr`, then the Club
-   Penguin account and coin/penguin sync calls).
-2. Add a handler per captured endpoint in `server.mjs`.
-3. Add the GameSpy TCP/UDP services (`gp`/`gs`) if the game opens them.
-4. Map the Club Penguin sync calls to the Waddle Forever account API.
+1. Add the GameSpy TCP/UDP services (`gp`/`gs`) if the game opens them.
+2. Map any remaining online features (e.g. polls) to Waddle Forever.
 
 ## Notes on REA
 

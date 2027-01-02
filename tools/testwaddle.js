@@ -1,7 +1,8 @@
 // Offline test: start cpgd-server on :8080, verify that the Waddle Forever
-// Testuser account (101.json) is used, that a coin upload adds to its coins
-// and persists them to the penguin file, that unknown usernames are rejected
-// with ID_ERROR, then restore everything.
+// Testuser account (101.json) is used for VerifyPlayer (RequestID 5), penguin
+// data sync (RequestID 10), and that a coin upload adds to its coins and
+// persists them to the penguin file; unknown usernames are rejected with
+// ID_ERROR. Restores everything afterwards.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -44,9 +45,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
     await wait(1500);
     const before = JSON.parse(fs.readFileSync(penguinPath, 'utf8')).coins;
+    // RequestID 5 = VerifyPlayer (login): reply is integer 1 on success.
     // Any password should be accepted for a Waddle Forever penguin name.
+    const login = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=5&Username=Testuser&Password=whatever');
+    console.log('verify (RequestID 5):', login.status, JSON.stringify(login.body));
+    // RequestID 10 = UploadPenguinData (sync): reply is 59 underscore-joined ints.
     const verify = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=10&Username=Testuser&Password=whatever&ItemData=0&HiScoreData=0&ProgressionData=0&AchievementData=0');
-    console.log('verify:', verify.status, verify.body.slice(0, 70) + '...', 'ints=' + verify.body.split('_').length);
+    console.log('sync (RequestID 10):', verify.status, verify.body.slice(0, 70) + '...', 'ints=' + verify.body.split('_').length);
     const coin = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=1&Username=testuser&Password=whatever&Amount=50');
     console.log('coin:', coin.status, JSON.stringify(coin.body));
     const after = JSON.parse(fs.readFileSync(penguinPath, 'utf8')).coins;
@@ -54,14 +59,16 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const obj = JSON.parse(fs.readFileSync(penguinPath, 'utf8'));
     console.log('name/color/inventory preserved:', obj.name, obj.color, JSON.stringify(obj.inventory));
 
-    // Unknown username must be rejected for login and coin uploads.
-    const badVerify = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=10&Username=NoSuchPenguin&Password=whatever&ItemData=0&HiScoreData=0&ProgressionData=0&AchievementData=0');
+    // Unknown username must be rejected for login (RequestID 5), sync (10)
+    // and coin uploads (1).
+    const badVerify = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=5&Username=NoSuchPenguin&Password=whatever');
+    const badSync = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=10&Username=NoSuchPenguin&Password=whatever&ItemData=0&HiScoreData=0&ProgressionData=0&AchievementData=0');
     const badCoin = await post('ProductID=2&SessionID=0017ab08b287&SVLToken=NDS%2FSVCLOC%2FTOKEN&Mode=live&RequestID=1&Username=NoSuchPenguin&Password=whatever&Amount=50');
     const dirAfter = fs.readdirSync(penguinDir).sort().join('|');
-    console.log('unknown verify:', JSON.stringify(badVerify.body), '| unknown coin:', JSON.stringify(badCoin.body), '| dir unchanged:', dirAfter === dirBefore);
-    const unknownOk = badVerify.body === 'ID_ERROR' && badCoin.body === 'ID_ERROR' && dirAfter === dirBefore;
+    console.log('unknown login/sync/coin:', JSON.stringify(badVerify.body), JSON.stringify(badSync.body), JSON.stringify(badCoin.body), '| dir unchanged:', dirAfter === dirBefore);
+    const unknownOk = badVerify.body === 'ID_ERROR' && badSync.body === 'ID_ERROR' && badCoin.body === 'ID_ERROR' && dirAfter === dirBefore;
 
-    ok = verify.status === 200 && verify.body.split('_').length === 59 && coin.body === '50' && after === before + 50 && obj.name === 'Testuser' && unknownOk;
+    ok = login.status === 200 && login.body === '1' && verify.status === 200 && verify.body.split('_').length === 59 && coin.body === '50' && after === before + 50 && obj.name === 'Testuser' && unknownOk;
     console.log('PASS:', ok);
   } catch (e) {
     console.error('TEST ERROR', e);
